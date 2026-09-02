@@ -7,7 +7,6 @@
       "api_key_env": "HARNESS_TEST_KEY"
     }
   ],
-  "prompt_library": ".",
   "system_prompt": "system_prompt.md",
   "executables": {
     "python": {

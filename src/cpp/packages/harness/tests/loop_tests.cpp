@@ -8,9 +8,15 @@
 using namespace Harness;
 
 namespace {
+std::filesystem::path test_home() {
+  return std::filesystem::path(FIXTURE_DIR) / "harness_home";
+}
+}  // namespace
+
+namespace {
 
 Config load() {
-  auto config = load_config(std::filesystem::path(FIXTURE_DIR) / "config.json");
+  auto config = load_config(std::filesystem::path(FIXTURE_DIR) / "config.json", test_home());
   if (!config) {
     check::expect(false, "fixture config: " + config.error().message);
     return Config{};

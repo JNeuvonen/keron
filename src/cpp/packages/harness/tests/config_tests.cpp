@@ -10,6 +10,17 @@
 using namespace Harness;
 
 namespace {
+std::filesystem::path test_home() {
+  return std::filesystem::path(FIXTURE_DIR) / "harness_home";
+}
+
+// Every hand-built config below is loaded against the fixture home.
+auto load_config_in_home(const std::filesystem::path& path) {
+  return load_config(path, test_home());
+}
+}  // namespace
+
+namespace {
 
 std::filesystem::path fixtures() { return std::filesystem::path(FIXTURE_DIR); }
 
@@ -29,8 +40,8 @@ std::filesystem::path write_variant(const std::string& name, const std::string& 
 }
 
 std::string base_config(const std::string& tools, const std::string& extra = "") {
-  return std::string("{\"models\":[" + std::string(kTestModel) + "],\"prompt_library\":\"") +
-         fixtures().string() + "\",\"system_prompt\":\"system_prompt.md" +
+  return std::string("{\"models\":[" + std::string(kTestModel) + "],\"system_prompt\":\"") +
+         "system_prompt.md" +
          "\",\"executables\":{\"python\":\"" + PYTHON_PATH +
          "\"},\"max_turns\":5,\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10}" +
          extra + ",\"tools\":[" + tools + "]}";
@@ -42,7 +53,7 @@ std::string script_tool(const std::string& name, const std::string& script) {
 }
 
 void the_fixture_config_loads() {
-  const auto config = load_config(fixtures() / "config.json");
+  const auto config = load_config(fixtures() / "config.json", test_home());
   check::expect(config.has_value(), "the fixture config is valid");
   if (!config) {
     check::expect(false, "error: " + config.error().message);
@@ -83,12 +94,12 @@ void the_fixture_config_loads() {
 void a_broken_config_never_starts() {
   const auto rejects = [](const std::string& name, const std::string& body,
                           const std::string& because) {
-    const auto config = load_config(write_variant(name, body));
+    const auto config = load_config_in_home(write_variant(name, body));
     check::expect(!config.has_value(), because);
   };
 
-  rejects("no_models", "{\"prompt_library\":\"x\"}", "models is required");
-  rejects("empty_models", "{\"models\":[],\"prompt_library\":\"x\"}",
+  rejects("no_models", "{\"system_prompt\":\"x\"}", "models is required");
+  rejects("empty_models", "{\"models\":[],\"system_prompt\":\"x\"}",
           "an empty models list names nothing to run");
   rejects("bad_json", "{ not json", "malformed JSON is rejected");
   rejects("no_tools", base_config(""), "a run with no tools is pointless");
@@ -111,8 +122,8 @@ void a_broken_config_never_starts() {
           base_config("{\"name\":\"a\",\"description\":\"d\",\"exec\":[\"/nope/missing\"]}"),
           "an exec target that is not executable is rejected");
   rejects("zero_budget",
-          std::string("{\"models\":[" + std::string(kTestModel) + "],\"prompt_library\":\"") +
-              fixtures().string() + "\",\"system_prompt\":\"system_prompt.md" +
+          std::string("{\"models\":[" + std::string(kTestModel) + "],\"system_prompt\":\"") +
+              "system_prompt.md" +
               "\",\"max_turns\":5,\"budget\":{\"tokens\":0,\"wall_clock_seconds\":10},\"tools\":[" +
               "{\"name\":\"a\",\"description\":\"d\"}]}",
           "a zero token budget is a configuration mistake, not a valid run");
@@ -120,10 +131,10 @@ void a_broken_config_never_starts() {
 
 // The interpreter is checked by running it, not by stat-ing it.
 void a_broken_interpreter_never_starts() {
-  const auto missing = load_config(write_variant(
+  const auto missing = load_config_in_home(write_variant(
       "no_python",
-      std::string("{\"models\":[" + std::string(kTestModel) + "],\"prompt_library\":\"") +
-          fixtures().string() + "\",\"system_prompt\":\"system_prompt.md" +
+      std::string("{\"models\":[" + std::string(kTestModel) + "],\"system_prompt\":\"") +
+          "system_prompt.md" +
           "\",\"python\":\"/nonexistent/python\",\"max_turns\":5," +
           "\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},\"tools\":[" +
           script_tool("a", "echo_tool.py") + "]}"));
@@ -131,28 +142,28 @@ void a_broken_interpreter_never_starts() {
 
   // /bin/true exists and is executable but is not an interpreter: `-c pass`
   // succeeds by accident, so use something that will not.
-  const auto not_python = load_config(write_variant(
+  const auto not_python = load_config_in_home(write_variant(
       "false_python",
-      std::string("{\"models\":[" + std::string(kTestModel) + "],\"prompt_library\":\"") +
-          fixtures().string() + "\",\"system_prompt\":\"system_prompt.md" +
+      std::string("{\"models\":[" + std::string(kTestModel) + "],\"system_prompt\":\"") +
+          "system_prompt.md" +
           "\",\"python\":\"/bin/false\",\"max_turns\":5," +
           "\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},\"tools\":[" +
           script_tool("a", "echo_tool.py") + "]}"));
   check::expect(!not_python.has_value(), "an interpreter that cannot run is rejected");
 
-  const auto omitted = load_config(write_variant(
+  const auto omitted = load_config_in_home(write_variant(
       "python_omitted",
-      std::string("{\"models\":[" + std::string(kTestModel) + "],\"prompt_library\":\"") +
-          fixtures().string() + "\",\"system_prompt\":\"system_prompt.md" +
+      std::string("{\"models\":[" + std::string(kTestModel) + "],\"system_prompt\":\"") +
+          "system_prompt.md" +
           "\",\"max_turns\":5,\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},\"tools\":[" +
           script_tool("a", "echo_tool.py") + "]}"));
   check::expect(!omitted.has_value(), "a script tool with no interpreter configured is rejected");
 
   // A config with only signal tools needs no interpreter at all.
-  const auto signals_only = load_config(write_variant(
+  const auto signals_only = load_config_in_home(write_variant(
       "signals_only",
-      std::string("{\"models\":[" + std::string(kTestModel) + "],\"prompt_library\":\"") +
-          fixtures().string() + "\",\"system_prompt\":\"system_prompt.md" +
+      std::string("{\"models\":[" + std::string(kTestModel) + "],\"system_prompt\":\"") +
+          "system_prompt.md" +
           "\",\"max_turns\":5,\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},\"tools\":[" +
           "{\"name\":\"done\",\"description\":\"d\",\"ends_loop\":true}]}"));
   check::expect(signals_only.has_value(), "python is only required when a tool needs it");
@@ -162,7 +173,8 @@ void a_broken_interpreter_never_starts() {
 // renamed and the example is not updated, this fails rather than the example
 // quietly becoming a lie.
 void the_shipped_example_spec_is_valid() {
-  const auto config = load_config(std::filesystem::path(REPO_ROOT) / "EXAMPLE_SPEC.json");
+  const auto config = load_config(std::filesystem::path(REPO_ROOT) / "EXAMPLE_SPEC.json",
+                  std::filesystem::path(REPO_ROOT) / "examples/harness_home");
   check::expect(config.has_value(), "EXAMPLE_SPEC.json loads");
   if (!config) {
     check::expect(false, "error: " + config.error().message);
@@ -193,7 +205,7 @@ void the_shipped_example_spec_is_valid() {
 void unknown_fields_are_rejected() {
   const auto rejects = [](const std::string& name, const std::string& body,
                           const std::string& because) {
-    const auto config = load_config(write_variant(name, body));
+    const auto config = load_config_in_home(write_variant(name, body));
     check::expect(!config.has_value(), because);
   };
 
@@ -216,7 +228,7 @@ void unknown_fields_are_rejected() {
 void schema_and_allowlist_rules_hold() {
   const auto rejects = [](const std::string& name, const std::string& body,
                           const std::string& because) {
-    const auto config = load_config(write_variant(name, body));
+    const auto config = load_config_in_home(write_variant(name, body));
     check::expect(!config.has_value(), because);
   };
 
@@ -237,11 +249,10 @@ void schema_and_allowlist_rules_hold() {
 // Without a turn cap the model decides when to stop, so it must have something to
 // stop with.
 void an_unset_turn_cap_requires_a_terminating_tool() {
-  // Both prompt fields together, so no hand-built config below can drop one.
-  const std::string prompt = fixtures().string() + "\",\"system_prompt\":\"system_prompt.md";
-  const auto with_terminator = load_config(write_variant(
+  const std::string prompt = "system_prompt.md";
+  const auto with_terminator = load_config_in_home(write_variant(
       "no_cap_ok",
-      "{\"models\":[" + std::string(kTestModel) + "],\"prompt_library\":\"" + prompt +
+      "{\"models\":[" + std::string(kTestModel) + "],\"system_prompt\":\"" + prompt +
           "\",\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},\"tools\":["
           "{\"name\":\"done\",\"description\":\"d\",\"ends_loop\":true}]}"));
   check::expect(with_terminator.has_value(), "no turn cap is fine when a tool can end the run");
@@ -250,9 +261,9 @@ void an_unset_turn_cap_requires_a_terminating_tool() {
     check::expect(with_terminator->has_terminating_tool(), "and there is a way out");
   }
 
-  const auto without = load_config(write_variant(
+  const auto without = load_config_in_home(write_variant(
       "no_cap_no_exit",
-      "{\"models\":[" + std::string(kTestModel) + "],\"prompt_library\":\"" + prompt + "\",\"python\":\"" +
+      "{\"models\":[" + std::string(kTestModel) + "],\"system_prompt\":\"" + prompt + "\",\"python\":\"" +
           PYTHON_PATH +
           "\",\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},\"tools\":[" +
           script_tool("a", "echo_tool.py") + "]}"));
@@ -262,7 +273,7 @@ void an_unset_turn_cap_requires_a_terminating_tool() {
 }
 
 void an_inert_tool_is_rejected() {
-  const auto config = load_config(write_variant(
+  const auto config = load_config_in_home(write_variant(
       "inert",
       base_config("{\"name\":\"a\",\"description\":\"d\"}", ",\"max_turns\":5")));
   check::expect(!config.has_value(),
@@ -272,9 +283,8 @@ void an_inert_tool_is_rejected() {
 // argv[0] is an alias or an absolute path. There is no PATH lookup, because PATH
 // is how a tool silently runs a different interpreter than the one you tested.
 void executables_resolve_by_name_only() {
-  // Both prompt fields together, so no hand-built config below can drop one.
-  const std::string prompt = fixtures().string() + "\",\"system_prompt\":\"system_prompt.md";
-  const auto with_alias = load_config(write_variant(
+  const std::string prompt = "system_prompt.md";
+  const auto with_alias = load_config_in_home(write_variant(
       "alias_ok", base_config(script_tool("a", "echo_tool.py"))));
   check::expect(with_alias.has_value(), "a declared alias resolves");
   if (with_alias) {
@@ -285,7 +295,7 @@ void executables_resolve_by_name_only() {
 
   const auto rejects = [](const std::string& name, const std::string& body,
                           const std::string& because) {
-    const auto config = load_config(write_variant(name, body));
+    const auto config = load_config_in_home(write_variant(name, body));
     check::expect(!config.has_value(), because);
   };
 
@@ -296,7 +306,7 @@ void executables_resolve_by_name_only() {
           base_config("{\"name\":\"a\",\"description\":\"d\",\"exec\":[\"ls\"]}"),
           "a real program on PATH still has to be declared");
   rejects("missing_executable",
-          std::string("{\"models\":[" + std::string(kTestModel) + "],\"prompt_library\":\"") + prompt +
+          std::string("{\"models\":[" + std::string(kTestModel) + "],\"system_prompt\":\"") + prompt +
               "\",\"executables\":{\"python\":\"/nonexistent/python\"},\"max_turns\":5,"
               "\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},\"tools\":[" +
               script_tool("a", "echo_tool.py") + "]}",
@@ -304,7 +314,7 @@ void executables_resolve_by_name_only() {
   // Exists and is executable, but will not do what it is asked: this is the case
   // exists-and-executable cannot catch on its own.
   rejects("failing_check",
-          std::string("{\"models\":[" + std::string(kTestModel) + "],\"prompt_library\":\"") + prompt +
+          std::string("{\"models\":[" + std::string(kTestModel) + "],\"system_prompt\":\"") + prompt +
               "\",\"executables\":{\"python\":{\"path\":\"/bin/false\","
               "\"check\":[\"-c\",\"pass\"]}},"
               "\"max_turns\":5,\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},"
@@ -312,9 +322,9 @@ void executables_resolve_by_name_only() {
           "an executable that fails its check is rejected");
 
   // Without a check, exists-and-executable is the whole bar.
-  const auto no_check = load_config(write_variant(
+  const auto no_check = load_config_in_home(write_variant(
       "no_check",
-      std::string("{\"models\":[" + std::string(kTestModel) + "],\"prompt_library\":\"") + prompt +
+      std::string("{\"models\":[" + std::string(kTestModel) + "],\"system_prompt\":\"") + prompt +
           "\",\"executables\":{\"anything\":\"/bin/false\"},\"max_turns\":5,"
           "\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},"
           "\"tools\":[{\"name\":\"a\",\"description\":\"d\",\"exec\":[\"anything\"]}]}"));
@@ -322,7 +332,7 @@ void executables_resolve_by_name_only() {
 
   // The old surface is gone, and unknown-field rejection makes that loud.
   rejects("old_python_field",
-          std::string("{\"models\":[" + std::string(kTestModel) + "],\"prompt_library\":\"") + prompt +
+          std::string("{\"models\":[" + std::string(kTestModel) + "],\"system_prompt\":\"") + prompt +
               "\",\"python\":\"" + PYTHON_PATH +
               "\",\"max_turns\":5,\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},"
               "\"tools\":[{\"name\":\"a\",\"description\":\"d\",\"ends_loop\":true}]}",
@@ -335,14 +345,14 @@ void executables_resolve_by_name_only() {
 // A path argument that does not exist is a typo, and turn one is a worse place
 // to discover it.
 void path_arguments_must_exist() {
-  const auto config = load_config(write_variant(
+  const auto config = load_config_in_home(write_variant(
       "missing_script",
       base_config("{\"name\":\"a\",\"description\":\"d\","
                   "\"exec\":[\"python\",\"./does_not_exist.py\"]}")));
   check::expect(!config.has_value(), "a path-looking argument is checked for existence");
 
   // A flag has no slash, so it is passed through rather than treated as a path.
-  const auto with_flag = load_config(write_variant(
+  const auto with_flag = load_config_in_home(write_variant(
       "flag_arg",
       base_config("{\"name\":\"a\",\"description\":\"d\","
                   "\"exec\":[\"python\",\"-c\",\"pass\"]}")));
@@ -352,7 +362,8 @@ void path_arguments_must_exist() {
 // Values come from the config when it declares them, otherwise from the harness's
 // own environment. A secret therefore never has to appear in a file.
 void the_environment_resolves_from_config_then_process() {
-  const auto config = load_config(std::filesystem::path(REPO_ROOT) / "EXAMPLE_SPEC.json");
+  const auto config = load_config(std::filesystem::path(REPO_ROOT) / "EXAMPLE_SPEC.json",
+                  std::filesystem::path(REPO_ROOT) / "examples/harness_home");
   if (!config) {
     check::expect(false, "example spec: " + config.error().message);
     return;
@@ -375,7 +386,7 @@ void the_environment_resolves_from_config_then_process() {
 void environment_declarations_are_checked() {
   const auto rejects = [](const std::string& name, const std::string& body,
                           const std::string& because) {
-    const auto config = load_config(write_variant(name, body));
+    const auto config = load_config_in_home(write_variant(name, body));
     check::expect(!config.has_value(), because);
   };
 
@@ -392,7 +403,7 @@ void environment_declarations_are_checked() {
           "an environment value must be a string");
 
   // The escape hatch for a genuinely optional variable is a default.
-  const auto with_default = load_config(write_variant(
+  const auto with_default = load_config_in_home(write_variant(
       "env_default",
       base_config("{\"name\":\"a\",\"description\":\"d\",\"exec\":[\"python\",\"-c\","
                   "\"pass\"],\"env\":[\"OPTIONAL_THING\"]}",
@@ -403,12 +414,17 @@ void environment_declarations_are_checked() {
 // A prompt is named inside the library, and a name that leaves it is refused —
 // so nothing here, and no subagent definition later, can read an arbitrary file.
 void prompts_are_contained_in_the_library() {
-  const auto config = load_config(std::filesystem::path(REPO_ROOT) / "EXAMPLE_SPEC.json");
+  const auto config = load_config(std::filesystem::path(REPO_ROOT) / "EXAMPLE_SPEC.json",
+                  std::filesystem::path(REPO_ROOT) / "examples/harness_home");
   if (!config) {
     check::expect(false, "example spec: " + config.error().message);
     return;
   }
 
+  check::expect_eq(config->prompt_library().filename().string(), std::string("prompts_library"),
+                   "the library lives inside the home");
+  check::expect_eq(config->runs_dir().filename().string(), std::string("runs"),
+                   "and so do runs");
   check::expect(!config->prompt_path("close.md").empty(), "a prompt in the library resolves");
   check::expect(config->prompt_path("../../etc/passwd").empty(), "a traversal does not");
   check::expect(config->prompt_path("../tools/postgres_query.py").empty(),
@@ -422,9 +438,9 @@ void prompts_are_contained_in_the_library() {
   check::expect(std::find(prompts.begin(), prompts.end(), "close.md") != prompts.end(),
                 "including the one this run uses");
 
-  const auto escaping = load_config(write_variant(
+  const auto escaping = load_config_in_home(write_variant(
       "escaping_prompt",
-      std::string("{\"models\":[" + std::string(kTestModel) + "],\"prompt_library\":\"") +
+      std::string("{\"models\":[" + std::string(kTestModel) + "],\"system_prompt\":\"") +
           fixtures().string() +
           // A file that genuinely exists one level up, so what rejects this is
           // containment rather than the file simply being missing.
@@ -432,6 +448,31 @@ void prompts_are_contained_in_the_library() {
           "\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},\"tools\":["
           "{\"name\":\"done\",\"description\":\"d\",\"ends_loop\":true}]}"));
   check::expect(!escaping.has_value(), "a system_prompt that escapes the library is rejected");
+}
+
+// The home is a property of the machine, not of the run, so it comes from the
+// CLI or the environment and never from a config.
+void the_home_is_not_a_config_field() {
+  const auto with_home_field = load_config_in_home(write_variant(
+      "home_in_config",
+      base_config(script_tool("a", "echo_tool.py"), ",\"home\":\"/tmp\"")));
+  check::expect(!with_home_field.has_value(),
+                "a config trying to set the home is rejected as an unknown field");
+
+  const auto missing_home = load_config(fixtures() / "config.json",
+                                        std::filesystem::path("/nonexistent/harness/home"));
+  check::expect(!missing_home.has_value(), "a home that does not exist is rejected");
+
+  // A home without a library cannot serve a prompt, so say that rather than
+  // failing later on the prompt name.
+  const auto bare = std::filesystem::temp_directory_path() / "genericharness_bare_home";
+  std::filesystem::create_directories(bare);
+  const auto no_library = load_config(fixtures() / "config.json", bare);
+  check::expect(!no_library.has_value(), "a home with no prompts_library is rejected");
+  if (!no_library) {
+    check::expect(no_library.error().message.find("prompt library") != std::string::npos,
+                  "and names what is missing");
+  }
 }
 
 }  // namespace
@@ -456,6 +497,7 @@ int main() {
   the_environment_resolves_from_config_then_process();
   environment_declarations_are_checked();
   prompts_are_contained_in_the_library();
+  the_home_is_not_a_config_field();
   a_broken_config_never_starts();
   a_broken_interpreter_never_starts();
   return check::report("config");

@@ -10,17 +10,21 @@
 // the tests, and a config that would fail at turn forty fails here instead.
 int main(int argc, char** argv) {
   std::string_view config_path;
+  std::string_view home_path;
   for (int index = 1; index < argc; ++index) {
     const std::string_view argument = argv[index];
     if (argument == "--config" && index + 1 < argc) config_path = argv[++index];
+    else if (argument == "--home" && index + 1 < argc) home_path = argv[++index];
   }
 
   if (config_path.empty()) {
-    std::cerr << "usage: harness --config <run.json>\n";
+    std::cerr << "usage: harness --config <run.json> [--home <dir>]\n";
     return 2;
   }
 
-  const auto config = Harness::load_config(std::filesystem::path(config_path));
+  const std::filesystem::path home =
+      home_path.empty() ? Harness::default_home() : std::filesystem::path(home_path);
+  const auto config = Harness::load_config(std::filesystem::path(config_path), home);
   if (!config) {
     std::cerr << "harness: " << config.error().message << '\n';
     return 2;
@@ -52,7 +56,7 @@ int main(int argc, char** argv) {
     std::cout << '\n';
   }
   std::cout
-            << "prompts       " << config->prompt_library.string() << '\n'
+            << "home          " << config->home.string() << '\n'
             << "system        " << config->system_prompt_name << " ("
             << config->system_prompt.size() << " bytes)\n"
             << "budget        " << config->budget.tokens << " tokens, "

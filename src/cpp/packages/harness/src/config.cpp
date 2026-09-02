@@ -289,11 +289,19 @@ const ToolSpec* Config::find_tool(std::string_view name) const {
   return found == tools.end() ? nullptr : &*found;
 }
 
+std::filesystem::path default_home() {
+  if (const char* override_path = ::getenv("HARNESS_HOME"); override_path != nullptr) {
+    return std::filesystem::path(override_path);
+  }
+  const char* home = ::getenv("HOME");
+  return std::filesystem::path(home == nullptr ? "." : home) / ".harness";
+}
+
 std::filesystem::path Config::prompt_path(std::string_view name) const {
-  if (name.empty() || prompt_library.empty()) return {};
+  if (name.empty() || home.empty()) return {};
 
   std::error_code code;
-  const auto root = std::filesystem::canonical(prompt_library, code);
+  const auto root = std::filesystem::canonical(prompt_library(), code);
   if (code) return {};
   const auto candidate = std::filesystem::weakly_canonical(root / name, code);
   if (code) return {};
@@ -308,7 +316,7 @@ std::filesystem::path Config::prompt_path(std::string_view name) const {
 std::vector<std::string> Config::available_prompts() const {
   std::vector<std::string> names;
   std::error_code code;
-  for (const auto& entry : std::filesystem::directory_iterator(prompt_library, code)) {
+  for (const auto& entry : std::filesystem::directory_iterator(prompt_library(), code)) {
     if (entry.is_regular_file(code)) names.push_back(entry.path().filename().string());
   }
   std::sort(names.begin(), names.end());
@@ -334,7 +342,8 @@ bool Config::has_terminating_tool() const {
                      [](const ToolSpec& tool) { return tool.ends_loop; });
 }
 
-std::expected<Config, ConfigError> load_config(const std::filesystem::path& path) {
+std::expected<Config, ConfigError> load_config(const std::filesystem::path& path,
+                                               const std::filesystem::path& home) {
   std::ifstream stream(path);
   if (!stream) return fail("cannot open config: " + path.string());
 
@@ -347,7 +356,7 @@ std::expected<Config, ConfigError> load_config(const std::filesystem::path& path
   if (!document.is_object()) return fail("config must be a JSON object");
 
   static const std::set<std::string> kTopLevel{
-      "models", "prompt_library", "system_prompt",
+      "models", "system_prompt",
       "system_prompt_append", "executables", "env", "cwd", "budget", "max_turns",
       "transcript_path", "tools"};
   if (const auto problem = unknown_key(document, kTopLevel, "config")) return fail(*problem);
@@ -355,12 +364,14 @@ std::expected<Config, ConfigError> load_config(const std::filesystem::path& path
   Config config;
   config.base_dir = std::filesystem::absolute(path).parent_path();
 
-  const std::string library = document.value("prompt_library", "");
-  if (library.empty()) return fail("prompt_library is required");
-  config.prompt_library = resolve(config.base_dir, library);
+  config.home = home;
   std::error_code code;
-  if (!std::filesystem::is_directory(config.prompt_library, code)) {
-    return fail("prompt_library is not a directory: " + config.prompt_library.string());
+  if (!std::filesystem::is_directory(config.home, code)) {
+    return fail("harness home is not a directory: " + config.home.string() +
+                " (create it, or pass --home)");
+  }
+  if (!std::filesystem::is_directory(config.prompt_library(), code)) {
+    return fail("no prompt library at " + config.prompt_library().string());
   }
 
   config.system_prompt_name = document.value("system_prompt", "");
@@ -399,7 +410,8 @@ std::expected<Config, ConfigError> load_config(const std::filesystem::path& path
 
   if (document.contains("cwd")) config.cwd = resolve(config.base_dir, document["cwd"]);
   if (document.contains("transcript_path")) {
-    config.transcript_path = resolve(config.base_dir, document["transcript_path"]);
+    // Runs are the harness's own output, so a relative path belongs to the home.
+    config.transcript_path = resolve(config.home, document["transcript_path"]);
   }
 
   const auto budget = document.value("budget", nlohmann::json::object());

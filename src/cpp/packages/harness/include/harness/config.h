@@ -102,13 +102,12 @@ struct Config {
   // Tried in order: the first is preferred, the rest are what a run falls back to.
   std::vector<ModelEndpoint> models;
 
-  // The directory every prompt lives in. A run names a prompt inside it rather
-  // than giving a path, and a name that resolves outside the library is
-  // rejected — so nothing here, and no subagent definition later, can reach an
-  // arbitrary file.
-  std::filesystem::path prompt_library;
+  // Everything the harness owns on disk: prompts, runs, logs. Set by --home or
+  // HARNESS_HOME, never by the config — a config gets committed, and a home is a
+  // property of the machine it runs on, not of the run.
+  std::filesystem::path home;
 
-  std::string system_prompt_name;  // a file inside the library
+  std::string system_prompt_name;  // a file inside the prompt library
   std::string system_prompt;       // its contents, with any append applied
 
   // Every program any tool may run. All of them are validated at load, whether
@@ -141,6 +140,9 @@ struct Config {
   // Whether any declared tool can end the run.
   bool has_terminating_tool() const;
 
+  std::filesystem::path prompt_library() const { return home / "prompts_library"; }
+  std::filesystem::path runs_dir() const { return home / "runs"; }
+
   // Absolute path for a prompt inside the library, or empty when the name is
   // missing or escapes it.
   std::filesystem::path prompt_path(std::string_view name) const;
@@ -166,6 +168,10 @@ struct ConfigError {
 // Parses, resolves paths, reads the system prompt, then validates everything it
 // can reach — including running the interpreter. Nothing starts until this
 // returns a value.
-std::expected<Config, ConfigError> load_config(const std::filesystem::path& path);
+// ~/.harness unless HARNESS_HOME says otherwise. The CLI's --home wins over both.
+std::filesystem::path default_home();
+
+std::expected<Config, ConfigError> load_config(const std::filesystem::path& path,
+                                               const std::filesystem::path& home);
 
 }  // namespace Harness

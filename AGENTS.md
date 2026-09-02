@@ -57,7 +57,6 @@ what the loader accepts.
 {
   "models": [{ "id": "opus", "base_url": "https://api.anthropic.com/v1",
                "wire_model_id": "claude-opus-5", "api_key_env": "ANTHROPIC_API_KEY" }],
-  "prompt_library": "prompts",
   "system_prompt": "close.md",
   "executables": { "python": "/opt/venv/bin/python" },
   "max_turns": 40,
@@ -97,6 +96,16 @@ responses and real Python tool scripts, with no network.
 
 ```bash
 ./scripts/build.sh     # configure, build, run tests
+```
+
+## Home
+
+Prompts, runs and logs live in one directory — `--home`, else `HARNESS_HOME`,
+else `~/.harness` — with `prompts_library/` and `runs/` inside it. The repo ships
+a working one:
+
+```bash
+harness --home examples/harness_home --config EXAMPLE_SPEC.json
 ```
 
 C++23, CMake, Ninja. One dependency: nlohmann/json, fetched as a pinned release
