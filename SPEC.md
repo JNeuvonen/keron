@@ -8,7 +8,7 @@ different agent.
 the test suite, so it cannot drift from what the loader actually accepts.
 
 ```bash
-TENANT_DSN=postgresql://... harness --config EXAMPLE_SPEC.json
+TENANT_DSN=postgresql://... harness EXAMPLE_SPEC.json
 ```
 
 The example declares `TENANT_DSN`, so validating it requires that variable to be
@@ -34,18 +34,18 @@ Relative paths resolve against the directory holding the config file.
 |---|---|---|---|---|
 | `models` | object[] | yes | live | Endpoints, tried in order. See below. |
 | `agent_role` | string | yes | live | A role held by the home's prompt library. |
-| `context` | object | no | live | Fetches dynamic context at run start. See below. |
-| `compaction` | object | no | live | When and how to prune. See below. |
+| `context` | object | no | parsed | Fetches dynamic context at run start. See below. |
+| `compaction` | object | no | parsed | When and how to prune. See below. |
 | `executables` | object | when a tool runs something | live | Named programs. See below. |
 | `env` | object | no | live | Values handed to tools that ask for them. See below. |
-| `budget.tokens` | int | yes | live | Checked before the call that would spend them. |
+| `budget.tokens` | int | yes | parsed | Checked before the call that would spend them. |
 | `budget.usd` | number | no | parsed | The unit that actually matters; needs a price table to enforce. |
-| `budget.wall_clock_seconds` | int | yes | live | |
+| `budget.wall_clock_seconds` | int | yes | parsed | |
 | `budget.max_turns` | int | no | live | Omit or 0 for no cap — then a tool must set `ends_loop`. Also accepted top-level as `max_turns`. |
 | `tools[]` | array | yes | live | At least one. |
 
-**Status** — `live` means the loop uses it today; `parsed` means it is validated
-and available but nothing consumes it yet, because the provider is not wired.
+**Status** — `live` means the loader uses it today; `parsed` means it is validated
+and available on `Config` but nothing consumes it yet, because there is no loop.
 
 ## The harness home
 
@@ -63,7 +63,7 @@ customer's directory rather than wherever the scheduler happened to start the
 harness. There is no config field for it, for the same reason there is none for
 the home itself.
 
-It comes from `--home`, else `HARNESS_HOME`, else `~/.harness`. **Never from the
+It comes from `HARNESS_HOME`, else `~/.harness`. **Never from the
 config** — a config gets committed and shared, and a home is a property of the
 machine it runs on, not of the run. Setting `home` in a config is rejected as an
 unknown field.
@@ -275,6 +275,8 @@ tool it is allowed to call must set `ends_loop`. Otherwise the run could only en
 by exhausting a budget, which is a timeout dressed up as a completion.
 
 ### Tool protocol
+
+Specified, not executed. The binary loads a config; it does not spawn tools.
 
 JSON arguments on stdin, one JSON value on stdout, exit 0.
 

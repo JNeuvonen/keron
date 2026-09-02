@@ -1,0 +1,204 @@
+#include <harness/provider.h>
+
+#include <httplib.h>
+
+#include <cstdlib>
+#include <filesystem>
+#include <thread>
+
+#include "check.h"
+
+using namespace Harness;
+
+namespace {
+
+std::filesystem::path fixtures() { return std::filesystem::path(FIXTURE_DIR); }
+
+Config load() {
+  auto config = load_config(fixtures() / "config.json");
+  if (!config) {
+    check::expect(false, "fixture config: " + config.error().message);
+    return Config{};
+  }
+  return *config;
+}
+
+void a_base_url_splits_into_host_and_prefix() {
+  const BaseUrl versioned = split_base_url("https://api.example.com/v1");
+  check::expect_eq(versioned.host, std::string("https://api.example.com"), "host");
+  check::expect_eq(versioned.path_prefix, std::string("/v1"), "prefix");
+
+  const BaseUrl bare = split_base_url("http://localhost:8000");
+  check::expect_eq(bare.host, std::string("http://localhost:8000"), "host without a path");
+  check::expect_eq(bare.path_prefix, std::string(""), "and no prefix");
+
+  // A trailing slash would otherwise produce //chat/completions.
+  const BaseUrl trailing = split_base_url("https://api.example.com/v1/");
+  check::expect_eq(trailing.path_prefix, std::string("/v1"), "trailing slash is dropped");
+}
+
+void the_request_carries_the_wire_name_and_provider_params() {
+  ModelEndpoint model;
+  model.wire_model_id = "gpt-4o";
+  model.params = nlohmann::json{{"reasoning_effort", "high"}, {"temperature", 0.2}};
+
+  const std::vector<ChatMessage> messages{ChatMessage{"user", "hello", {}, {}, {}}};
+  const nlohmann::json body = build_request(model, messages, nlohmann::json::array());
+
+  check::expect_eq(body.at("model").get<std::string>(), std::string("gpt-4o"),
+                   "the wire name goes on the wire, not our id");
+  check::expect_eq(body.at("messages").size(), std::size_t{1}, "messages serialize");
+  check::expect(!body.contains("tools"), "an empty tool list is omitted rather than sent empty");
+  check::expect_eq(body.at("reasoning_effort").get<std::string>(), std::string("high"),
+                   "params land at the top level, which is why no vendor field is needed");
+  check::expect(body.at("temperature").get<double>() > 0.1, "and all of them, not just the first");
+}
+
+void tool_schemas_use_the_function_shape() {
+  const Config config = load();
+  const nlohmann::json schemas = tool_schemas(config.tools);
+  check::expect(schemas.is_array() && !schemas.empty(), "one entry per tool");
+  if (schemas.empty()) return;
+  const auto& first = schemas[0];
+  check::expect_eq(first.at("type").get<std::string>(), std::string("function"), "type");
+  check::expect(first.at("function").contains("name"), "name");
+  check::expect(first.at("function").contains("parameters"),
+                "the schema is sent as parameters, which is what the wire calls it");
+}
+
+void a_response_parses_into_tool_calls_and_usage() {
+  const std::string body = R"({
+    "model": "gpt-4o",
+    "choices": [{
+      "finish_reason": "tool_calls",
+      "message": {
+        "role": "assistant",
+        "content": null,
+        "tool_calls": [{
+          "id": "call_1",
+          "type": "function",
+          "function": {"name": "echo", "arguments": "{\"value\": 42}"}
+        }]
+      }
+    }],
+    "usage": {"prompt_tokens": 120, "completion_tokens": 8}
+  })";
+
+  const auto response = parse_response(body);
+  check::expect(response.has_value(), "a well-formed response parses");
+  if (!response) return;
+
+  check::expect_eq(response->message.tool_calls.size(), std::size_t{1}, "one tool call");
+  check::expect_eq(response->message.tool_calls[0].name, std::string("echo"), "its name");
+  check::expect_eq(response->message.tool_calls[0].arguments.at("value").get<int>(), 42,
+                   "arguments arrive as a JSON string and are parsed");
+  check::expect_eq(response->input_tokens, std::int64_t{120},
+                   "usage comes from the provider, which is what enforces the limit");
+  check::expect_eq(response->finish_reason, std::string("tool_calls"), "finish reason");
+  // content was explicitly null, not absent.
+  check::expect_eq(response->message.content, std::string(""), "a null content is not a crash");
+  check::expect(!response->raw.empty(), "and the whole response is kept verbatim");
+}
+
+void a_malformed_response_is_an_error_not_a_crash() {
+  check::expect(!parse_response("not json").has_value(), "non-JSON");
+  check::expect(!parse_response(R"({"choices": []})").has_value(), "no choices");
+
+  // A model emitting unparseable arguments must not take the run down.
+  const auto broken = parse_response(R"({"choices":[{"message":{"role":"assistant",
+      "tool_calls":[{"id":"c","type":"function",
+      "function":{"name":"t","arguments":"{not json"}}]}}]})");
+  check::expect(broken.has_value(), "malformed tool arguments still parse the response");
+  if (broken) {
+    check::expect(broken->message.tool_calls[0].arguments.contains("__unparsed"),
+                  "with the raw text preserved so the model can be told what it sent");
+  }
+}
+
+// End to end against a real socket, so the request shape and the fallback chain
+// are exercised rather than described.
+void the_chain_falls_through_to_the_next_endpoint() {
+  httplib::Server server;
+  std::string seen_body;
+  std::string seen_auth;
+  server.Post("/v1/chat/completions", [&](const httplib::Request& req, httplib::Response& res) {
+    seen_body = req.body;
+    seen_auth = req.get_header_value("Authorization");
+    res.set_content(R"({"choices":[{"message":{"role":"assistant","content":"pong"}}],
+                        "usage":{"prompt_tokens":7,"completion_tokens":1}})",
+                    "application/json");
+  });
+
+  const int port = server.bind_to_any_port("127.0.0.1");
+  std::thread serving([&] { server.listen_after_bind(); });
+
+  Config config = load();
+  ModelEndpoint dead;
+  dead.id = "dead";
+  dead.base_url = "http://127.0.0.1:1";  // nothing listens here
+  dead.wire_model_id = "dead-model";
+  dead.api_key_env = "HARNESS_TEST_KEY";
+  dead.context_tokens = 1000;
+
+  ModelEndpoint live;
+  live.id = "live";
+  live.base_url = "http://127.0.0.1:" + std::to_string(port) + "/v1";
+  live.wire_model_id = "live-model";
+  live.api_key_env = "HARNESS_TEST_KEY";
+  live.context_tokens = 1000;
+
+  config.models = {dead, live};
+  const Provider provider{config};
+  const auto response = provider.chat({ChatMessage{"user", "ping", {}, {}, {}}},
+                                      nlohmann::json::array());
+
+  server.stop();
+  serving.join();
+
+  check::expect(response.has_value(), "the second endpoint answered after the first refused");
+  if (response) {
+    check::expect_eq(response->message.content, std::string("pong"), "content");
+    check::expect_eq(response->model_id, std::string("live"),
+                     "and the transcript records which endpoint answered");
+    check::expect_eq(response->input_tokens, std::int64_t{7}, "usage");
+  }
+  check::expect(seen_auth.find("Bearer") != std::string::npos,
+                "the key was sent, resolved from the environment rather than the config");
+  check::expect(seen_body.find("live-model") != std::string::npos, "as was the wire model name");
+}
+
+void every_endpoint_failing_reports_the_last_one() {
+  Config config = load();
+  ModelEndpoint dead;
+  dead.id = "only";
+  dead.base_url = "http://127.0.0.1:1";
+  dead.wire_model_id = "m";
+  dead.api_key_env = "HARNESS_TEST_KEY";
+  dead.context_tokens = 1000;
+  config.models = {dead};
+
+  const auto response = Provider{config}.chat({ChatMessage{"user", "x", {}, {}, {}}},
+                                              nlohmann::json::array());
+  check::expect(!response.has_value(), "a dead endpoint is an error");
+  if (!response) {
+    check::expect_eq(response.error().model_id, std::string("only"), "naming which one");
+    check::expect(!response.error().message.empty(), "and why");
+  }
+}
+
+}  // namespace
+
+int main() {
+  ::setenv("HARNESS_TEST_ALLOWED", "visible", 1);
+  ::setenv("HARNESS_TEST_KEY", "not-a-real-key", 1);
+  ::setenv("HARNESS_HOME", (std::filesystem::path(FIXTURE_DIR) / "harness_home").c_str(), 1);
+
+  a_base_url_splits_into_host_and_prefix();
+  the_request_carries_the_wire_name_and_provider_params();
+  tool_schemas_use_the_function_shape();
+  a_response_parses_into_tool_calls_and_usage();
+  a_malformed_response_is_an_error_not_a_crash();
+  the_chain_falls_through_to_the_next_endpoint();
+  every_endpoint_failing_reports_the_last_one();
+  return check::report("provider");
+}

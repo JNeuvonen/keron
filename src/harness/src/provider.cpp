@@ -1,0 +1,168 @@
+#include <harness/provider.h>
+
+#include <httplib.h>
+
+namespace Harness {
+namespace {
+
+// value() only falls back when the key is absent; providers send explicit nulls
+// for fields they have nothing to say about.
+std::string string_or_empty(const nlohmann::json& node, const char* key) {
+  if (!node.contains(key) || !node.at(key).is_string()) return {};
+  return node.at(key).get<std::string>();
+}
+
+nlohmann::json messages_to_json(const std::vector<ChatMessage>& messages) {
+  nlohmann::json payload = nlohmann::json::array();
+  for (const ChatMessage& message : messages) {
+    nlohmann::json item{{"role", message.role}, {"content", message.content}};
+    if (!message.tool_call_id.empty()) item["tool_call_id"] = message.tool_call_id;
+    if (!message.tool_calls.empty()) {
+      nlohmann::json calls = nlohmann::json::array();
+      for (const ToolCall& call : message.tool_calls) {
+        calls.push_back({{"id", call.id},
+                         {"type", "function"},
+                         {"function",
+                          {{"name", call.name}, {"arguments", call.arguments.dump()}}}});
+      }
+      item["tool_calls"] = std::move(calls);
+    }
+    payload.push_back(std::move(item));
+  }
+  return payload;
+}
+
+}  // namespace
+
+BaseUrl split_base_url(const std::string& base_url) {
+  BaseUrl parts;
+  const auto scheme_end = base_url.find("://");
+  const auto search_from = scheme_end == std::string::npos ? 0 : scheme_end + 3;
+  const auto path_start = base_url.find('/', search_from);
+  if (path_start == std::string::npos) {
+    parts.host = base_url;
+  } else {
+    parts.host = base_url.substr(0, path_start);
+    parts.path_prefix = base_url.substr(path_start);
+  }
+  while (!parts.path_prefix.empty() && parts.path_prefix.back() == '/') {
+    parts.path_prefix.pop_back();
+  }
+  return parts;
+}
+
+nlohmann::json tool_schemas(const std::vector<ToolSpec>& tools) {
+  nlohmann::json schemas = nlohmann::json::array();
+  for (const ToolSpec& tool : tools) {
+    nlohmann::json function{{"name", tool.name},
+                            {"description", tool.description},
+                            {"parameters", tool.input_schema}};
+    if (tool.strict) function["strict"] = true;
+    schemas.push_back({{"type", "function"}, {"function", std::move(function)}});
+  }
+  return schemas;
+}
+
+nlohmann::json build_request(const ModelEndpoint& model, const std::vector<ChatMessage>& messages,
+                             const nlohmann::json& tools) {
+  nlohmann::json body{{"model", model.wire_model_id}, {"messages", messages_to_json(messages)}};
+  if (!tools.empty()) body["tools"] = tools;
+
+  // Provider knobs last, so a config can override anything we chose — that is
+  // what makes params the escape hatch instead of a field per vendor.
+  for (const auto& [key, value] : model.params.items()) body[key] = value;
+  return body;
+}
+
+std::expected<ChatResponse, ProviderError> parse_response(const std::string& body) {
+  const auto document = nlohmann::json::parse(body, nullptr, false);
+  if (document.is_discarded()) {
+    return std::unexpected(ProviderError{"response is not JSON: " + body, {}, 0});
+  }
+  if (!document.contains("choices") || !document["choices"].is_array() ||
+      document["choices"].empty()) {
+    return std::unexpected(ProviderError{"response has no choices: " + body, {}, 0});
+  }
+
+  const auto& choice = document["choices"][0];
+  const auto& message = choice.at("message");
+
+  ChatResponse response;
+  response.message.role = string_or_empty(message, "role");
+  if (response.message.role.empty()) response.message.role = "assistant";
+  response.message.content = string_or_empty(message, "content");
+  response.message.reasoning_content = string_or_empty(message, "reasoning_content");
+
+  if (message.contains("tool_calls") && message["tool_calls"].is_array()) {
+    for (const auto& call : message["tool_calls"]) {
+      // Arguments arrive as a JSON *string*, and a model that emits malformed
+      // ones should be told so rather than crash the run.
+      const std::string raw = call.at("function").value("arguments", "{}");
+      auto arguments = nlohmann::json::parse(raw, nullptr, false);
+      if (arguments.is_discarded()) arguments = nlohmann::json{{"__unparsed", raw}};
+      response.message.tool_calls.push_back(ToolCall{call.value("id", ""),
+                                                     call.at("function").value("name", ""),
+                                                     std::move(arguments)});
+    }
+  }
+
+  if (document.contains("usage") && document["usage"].is_object()) {
+    response.input_tokens = document["usage"].value("prompt_tokens", std::int64_t{0});
+    response.output_tokens = document["usage"].value("completion_tokens", std::int64_t{0});
+  }
+  response.finish_reason = string_or_empty(choice, "finish_reason");
+  response.raw = document;
+  return response;
+}
+
+std::expected<ChatResponse, ProviderError> Provider::call(const ModelEndpoint& model,
+                                                          const std::vector<ChatMessage>& messages,
+                                                          const nlohmann::json& tools) const {
+  const BaseUrl url = split_base_url(model.base_url);
+  httplib::Client client(url.host.c_str());
+
+  // A timeout here is ours to set, unlike a tool's: this is our own call, and the
+  // socket is the thing being waited on.
+  client.set_connection_timeout(30, 0);
+  client.set_read_timeout(600, 0);
+
+  httplib::Headers headers;
+  if (const auto key = config_.environment_value(model.api_key_env)) {
+    headers.emplace("Authorization", "Bearer " + *key);
+  }
+  for (const auto& [name, value] : model.headers) headers.emplace(name, value);
+
+  const nlohmann::json body = build_request(model, messages, tools);
+  const auto response =
+      client.Post((url.path_prefix + "/chat/completions").c_str(), headers,
+                  body.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace),
+                  "application/json");
+
+  if (!response) {
+    return std::unexpected(
+        ProviderError{"request failed: " + httplib::to_string(response.error()), model.id, 0});
+  }
+  if (response->status < 200 || response->status >= 300) {
+    return std::unexpected(ProviderError{response->body, model.id, response->status});
+  }
+
+  auto parsed = parse_response(response->body);
+  if (!parsed) {
+    return std::unexpected(ProviderError{parsed.error().message, model.id, response->status});
+  }
+  parsed->model_id = model.id;
+  return parsed;
+}
+
+std::expected<ChatResponse, ProviderError> Provider::chat(const std::vector<ChatMessage>& messages,
+                                                          const nlohmann::json& tools) const {
+  ProviderError last{"no models configured", {}, 0};
+  for (const ModelEndpoint& model : config_.models) {
+    auto response = call(model, messages, tools);
+    if (response) return response;
+    last = response.error();
+  }
+  return std::unexpected(last);
+}
+
+}  // namespace Harness

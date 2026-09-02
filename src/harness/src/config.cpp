@@ -378,7 +378,7 @@ std::expected<Config, ConfigError> load_config(const std::filesystem::path& path
   std::error_code code;
   if (!std::filesystem::is_directory(config.home, code)) {
     return fail("harness home is not a directory: " + config.home.string() +
-                " (create it, or pass --home)");
+                " (create it, or set HARNESS_HOME)");
   }
   if (!std::filesystem::is_directory(config.prompt_library(), code)) {
     return fail("no prompt library at " + config.prompt_library().string());

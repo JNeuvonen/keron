@@ -5,7 +5,7 @@
 #include <filesystem>
 #include <fstream>
 
-#include <testing/check.h>
+#include "check.h"
 
 using namespace Harness;
 
@@ -471,8 +471,8 @@ void prompts_are_contained_in_the_library() {
   check::expect(!escaping.has_value(), "a system_prompt that escapes the library is rejected");
 }
 
-// The home is a property of the machine, not of the run, so it comes from the
-// CLI or the environment and never from a config.
+// The home is a property of the machine, not of the run, so it comes from
+// HARNESS_HOME (or ~/.harness) and never from a config.
 void the_home_is_not_a_config_field() {
   const auto with_home_field = load_config_in_home(write_variant(
       "home_in_config",

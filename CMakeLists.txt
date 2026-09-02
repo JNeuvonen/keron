@@ -18,7 +18,13 @@ FetchContent_Declare(nlohmann_json
 )
 FetchContent_MakeAvailable(nlohmann_json)
 
+FetchContent_Declare(httplib
+  URL https://github.com/yhirose/cpp-httplib/archive/refs/tags/v0.18.3.tar.gz
+)
+FetchContent_MakeAvailable(httplib)
+
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
+find_package(Threads REQUIRED)
 
 enable_testing()
-add_subdirectory(src/cpp)
+add_subdirectory(src/harness)

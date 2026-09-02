@@ -86,14 +86,13 @@ cannot work must not spend tokens discovering that at turn forty.
 has a way to end.
 
 ```bash
-harness --config run.json     # validate and print the resolved plan
+harness run.json     # validate and load the config
 ```
 
 ## State
 
-The provider is not wired yet. `ModelClient` is a `std::function` seam, so the
-loop, the tool protocol and the config are exercised end to end against scripted
-responses and real Python tool scripts, with no network.
+The binary loads a config and prints it. There is no loop, no tool runner, and no
+provider. `load_config` is the product.
 
 ## Build
 
@@ -103,14 +102,14 @@ responses and real Python tool scripts, with no network.
 
 ## Home
 
-Prompts, runs and logs live in one directory — `--home`, else `HARNESS_HOME`,
-else `~/.harness` — with `prompts_library/` and `runs/` inside it. It is also the
+Prompts, runs and logs live in one directory — `HARNESS_HOME`, else `~/.harness`
+— with `prompts_library/` and `runs/` inside it. It is also the
 working directory tools run in, so one home per customer keeps everything that
 run touches in one place. The repo ships
 a working one:
 
 ```bash
-harness --home examples/harness_home --config EXAMPLE_SPEC.json
+HARNESS_HOME=examples/harness_home harness EXAMPLE_SPEC.json
 ```
 
 C++23, CMake, Ninja. One dependency: nlohmann/json, fetched as a pinned release

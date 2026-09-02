@@ -38,9 +38,19 @@ want fails. A mechanism that already exists in a more general form fails.
 
 These are load-bearing. Breaking one is how this stops being generic.
 
-1. **No built-in tools.** Every tool is consumer-declared. This is the single
-   largest divergence from every comparable system, and most of the others follow
-   from it.
+1. **No built-in tools**, with one carve-out. Every tool that acts on the world
+   is consumer-declared. This is the single largest divergence from every
+   comparable system, and most of the others follow from it.
+
+   The carve-out is **harness primitives**: things that act on the harness's own
+   state, which a subprocess physically cannot reach. Spawning a subagent is the
+   real case. Ending a run is already declarative via `ends_loop`.
+
+   The test is not "would most consumers want it" — it is "could a consumer
+   implement it as a subprocess". `bash` could, in five lines, so it ships as an
+   example rather than a default. Shipping it would hand every agent arbitrary
+   code execution with whatever credentials its environment holds, and would
+   immediately re-earn the permission apparatus this design deletes.
 
 2. **No vendor-specific fields.** A provider's beta header goes in that model's
    `headers`; its knobs go in `params`. There is nowhere to put a field named

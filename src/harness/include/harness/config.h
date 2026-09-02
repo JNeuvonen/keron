@@ -146,7 +146,7 @@ struct Config {
   std::vector<ModelEndpoint> models;
 
   // Everything for one installation: prompts, runs, and the directory tools work
-  // in. Set by --home or HARNESS_HOME, never by the config — a config gets
+  // in. From HARNESS_HOME, else ~/.harness. Never a config field — a config gets
   // committed, and a home is a property of the machine it runs on, not of the run.
   //
   // One home per customer is the intended shape, which is also why it is the
@@ -218,10 +218,36 @@ struct ConfigError {
 // Parses, resolves paths, reads the system prompt, then validates everything it
 // can reach — including running the interpreter. Nothing starts until this
 // returns a value.
-// ~/.harness unless HARNESS_HOME says otherwise. The CLI's --home wins over both.
+// Home is HARNESS_HOME, else ~/.harness. Tests pass a fixture directory.
 std::filesystem::path default_home();
 
-std::expected<Config, ConfigError> load_config(const std::filesystem::path& path,
-                                               const std::filesystem::path& home);
+std::expected<Config, ConfigError> load_config(
+    const std::filesystem::path& path, const std::filesystem::path& home = default_home());
+
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_ONLY_SERIALIZE(ModelEndpoint, id, base_url, wire_model_id,
+                                                  api_key_env, headers, params, context_tokens);
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_ONLY_SERIALIZE(Compaction, threshold, tool_output_max_chars,
+                                                  protect_recent_messages,
+                                                  protect_leading_messages);
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_ONLY_SERIALIZE(ContextProvider, exec, env, max_output_bytes);
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_ONLY_SERIALIZE(Executable, path, check);
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_ONLY_SERIALIZE(ToolSpec, name, description, input_schema, exec,
+                                                  env, max_output_bytes, strict, ends_loop);
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_ONLY_SERIALIZE(Budget, tokens, wall_clock_seconds, max_turns,
+                                                  usd);
+
+inline void to_json(nlohmann::json& j, const Config& config) {
+  j = {{"models", config.models},
+       {"home", config.home.string()},
+       {"agent_role", config.agent_role},
+       {"role_prompt", config.role_prompt},
+       {"context", config.context},
+       {"compaction", config.compaction},
+       {"executables", config.executables},
+       {"env", config.env},
+       {"budget", config.budget},
+       {"tools", config.tools},
+       {"base_dir", config.base_dir.string()}};
+}
 
 }  // namespace Harness
