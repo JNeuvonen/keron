@@ -74,7 +74,8 @@
       "description": "Signal that the work is finished.",
       "input_schema": {
         "type": "object"
-      }
+      },
+      "ends_loop": true
     }
   ]
 }

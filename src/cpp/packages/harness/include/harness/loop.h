@@ -12,8 +12,8 @@ namespace Harness {
 
 enum class StopReason {
   ModelFinished,    // the model replied without calling a tool
-  SignalTool,       // a tool with no exec was called; the consumer defines what it means
-  TurnLimit,
+  EndedByTool,      // a tool marked ends_loop was called; the consumer defines what it means
+  TurnLimit,        // only reachable when max_turns is set
   TokenBudget,
   WallClockBudget,
   ModelError,
@@ -36,8 +36,8 @@ using ModelClient = std::function<ModelResponse(const Config&, const Transcript&
 
 struct RunResult {
   StopReason stop_reason = StopReason::ModelFinished;
-  std::string signal_tool;        // set when stop_reason is SignalTool
-  std::string signal_arguments;   // the arguments it was called with, verbatim
+  std::string ending_tool;        // set when stop_reason is EndedByTool
+  std::string ending_arguments;   // the arguments it was called with, verbatim
   Transcript transcript;
   int tool_calls_made = 0;
 };

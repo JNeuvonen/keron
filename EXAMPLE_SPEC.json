@@ -2,38 +2,45 @@
   "model": "claude-opus-5",
   "fallback_model": "claude-sonnet-5",
   "effort": "high",
-  "betas": ["compact-2026-01-12"],
-
+  "betas": [
+    "compact-2026-01-12"
+  ],
   "system_prompt_file": "examples/prompts/close.md",
   "system_prompt_append": null,
-
   "python": "/usr/bin/python3",
   "cwd": ".",
-
   "budget": {
     "tokens": 200000,
-    "usd": 2.50,
+    "usd": 2.5,
     "wall_clock_seconds": 900,
     "max_turns": 40
   },
-
   "transcript_path": "runs/latest.jsonl",
-
-  "allowed_tools": ["postgres_query", "work_complete"],
-
+  "allowed_tools": [
+    "postgres_query",
+    "work_complete"
+  ],
   "tools": [
     {
       "name": "postgres_query",
       "description": "Read-only SQL against the client's books.",
       "input_schema": {
         "type": "object",
-        "properties": { "sql": { "type": "string" } },
-        "required": ["sql"],
+        "properties": {
+          "sql": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "sql"
+        ],
         "additionalProperties": false
       },
       "strict": true,
       "script": "examples/tools/postgres_query.py",
-      "env": ["TENANT_DSN"],
+      "env": [
+        "TENANT_DSN"
+      ],
       "timeout_ms": 30000,
       "max_output_bytes": 1000000
     },
@@ -42,8 +49,14 @@
       "description": "Fetch one source document by key.",
       "input_schema": {
         "type": "object",
-        "properties": { "key": { "type": "string" } },
-        "required": ["key"],
+        "properties": {
+          "key": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key"
+        ],
         "additionalProperties": false
       },
       "strict": true,
@@ -55,8 +68,13 @@
       "description": "Signal that the work is finished. Takes a short summary.",
       "input_schema": {
         "type": "object",
-        "properties": { "summary": { "type": "string" } }
-      }
+        "properties": {
+          "summary": {
+            "type": "string"
+          }
+        }
+      },
+      "ends_loop": true
     }
   ]
 }

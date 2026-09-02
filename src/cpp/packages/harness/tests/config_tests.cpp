@@ -48,16 +48,19 @@ void the_fixture_config_loads() {
   const ToolSpec* echo = config->find_tool("echo");
   check::expect(echo != nullptr, "tools are addressable by name");
   if (echo != nullptr) {
-    check::expect(!echo->is_signal(), "a script tool is not a signal tool");
+    check::expect(!echo->has_nothing_to_run(), "a script tool has something to run");
+    check::expect(!echo->ends_loop, "and does not end the run");
     check::expect(std::filesystem::path(echo->script).is_absolute(),
                   "script paths resolve against the config, not the working directory");
   }
 
-  const ToolSpec* signal = config->find_tool("work_complete");
-  check::expect(signal != nullptr, "the signal tool parsed");
-  if (signal != nullptr) {
-    check::expect(signal->is_signal(), "a tool with no script and no exec is a signal tool");
+  const ToolSpec* terminator = config->find_tool("work_complete");
+  check::expect(terminator != nullptr, "the terminating tool parsed");
+  if (terminator != nullptr) {
+    check::expect(terminator->ends_loop, "it ends the run");
+    check::expect(terminator->has_nothing_to_run(), "and executes nothing");
   }
+  check::expect(config->has_terminating_tool(), "the run has a way to end");
   check::expect(config->find_tool("nope") == nullptr, "an unknown name is not invented");
 }
 
@@ -134,7 +137,7 @@ void a_broken_interpreter_never_starts() {
       std::string("{\"model\":\"m\",\"system_prompt_file\":\"") +
           (fixtures() / "system_prompt.md").string() +
           "\",\"max_turns\":5,\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},\"tools\":[" +
-          "{\"name\":\"done\",\"description\":\"d\"}]}"));
+          "{\"name\":\"done\",\"description\":\"d\",\"ends_loop\":true}]}"));
   check::expect(signals_only.has_value(), "python is only required when a tool needs it");
 }
 
@@ -205,6 +208,51 @@ void schema_and_allowlist_rules_hold() {
           "allowing a tool that is not declared is a mistake, not a no-op");
 }
 
+// Without a turn cap the model decides when to stop, so it must have something to
+// stop with.
+void an_unset_turn_cap_requires_a_terminating_tool() {
+  const std::string prompt = (fixtures() / "system_prompt.md").string();
+  const auto with_terminator = load_config(write_variant(
+      "no_cap_ok",
+      "{\"model\":\"m\",\"system_prompt_file\":\"" + prompt +
+          "\",\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},\"tools\":["
+          "{\"name\":\"done\",\"description\":\"d\",\"ends_loop\":true}]}"));
+  check::expect(with_terminator.has_value(), "no turn cap is fine when a tool can end the run");
+  if (with_terminator) {
+    check::expect_eq(with_terminator->budget.max_turns, 0, "zero means unlimited");
+    check::expect(with_terminator->has_terminating_tool(), "and there is a way out");
+  }
+
+  const auto without = load_config(write_variant(
+      "no_cap_no_exit",
+      "{\"model\":\"m\",\"system_prompt_file\":\"" + prompt + "\",\"python\":\"" +
+          PYTHON_PATH +
+          "\",\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},\"tools\":[" +
+          script_tool("a", "echo_tool.py") + "]}"));
+  check::expect(!without.has_value(),
+                "no turn cap and no terminating tool means nothing could ever end the run");
+
+  // A terminator that this run is not allowed to call is not a way out.
+  const auto not_allowed = load_config(write_variant(
+      "no_cap_terminator_disallowed",
+      "{\"model\":\"m\",\"system_prompt_file\":\"" + prompt + "\",\"python\":\"" +
+          PYTHON_PATH +
+          "\",\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},"
+          "\"allowed_tools\":[\"a\"],\"tools\":[" +
+          script_tool("a", "echo_tool.py") +
+          ",{\"name\":\"done\",\"description\":\"d\",\"ends_loop\":true}]}"));
+  check::expect(!not_allowed.has_value(),
+                "a terminator outside allowed_tools does not count");
+}
+
+void an_inert_tool_is_rejected() {
+  const auto config = load_config(write_variant(
+      "inert",
+      base_config("{\"name\":\"a\",\"description\":\"d\"}", ",\"max_turns\":5")));
+  check::expect(!config.has_value(),
+                "a tool with nothing to run and no ends_loop does nothing at all");
+}
+
 }  // namespace
 
 int main() {
@@ -212,6 +260,8 @@ int main() {
   the_shipped_example_spec_is_valid();
   unknown_fields_are_rejected();
   schema_and_allowlist_rules_hold();
+  an_unset_turn_cap_requires_a_terminating_tool();
+  an_inert_tool_is_rejected();
   a_broken_config_never_starts();
   a_broken_interpreter_never_starts();
   return check::report("config");

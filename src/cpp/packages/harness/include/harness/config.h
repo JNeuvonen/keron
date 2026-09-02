@@ -14,9 +14,10 @@ namespace Harness {
 
 // One tool the model may call.
 //
-// A tool with neither `script` nor `exec` is a signal tool: the loop records the
-// call and stops, without running anything. That is how a consumer expresses
-// "work_complete" or "needs_human" without the harness knowing what those mean.
+// `ends_loop` marks a tool whose call terminates the run. It is orthogonal to
+// having something to execute: a bare `work_complete` ends without running
+// anything, while a `submit_filing` could run and then end. A tool with nothing
+// to execute and no `ends_loop` would do nothing at all, so it is rejected.
 struct ToolSpec {
   std::string name;
   std::string description;
@@ -37,12 +38,18 @@ struct ToolSpec {
   // in a ledger.
   bool strict = false;
 
-  bool is_signal() const { return script.empty() && exec.empty(); }
+  // Calling this tool stops the run. The consumer decides what it means.
+  bool ends_loop = false;
+
+  bool has_nothing_to_run() const { return script.empty() && exec.empty(); }
 };
 
 struct Budget {
   std::int64_t tokens = 0;
   std::int64_t wall_clock_seconds = 0;
+  // Zero means no turn cap: the run ends when the model calls a tool marked
+  // `ends_loop`, or a budget is exhausted. Allowed only when such a tool exists,
+  // otherwise nothing could ever stop the run.
   int max_turns = 0;
 
   // Optional, and the unit that actually matters. Zero means unset.
@@ -78,6 +85,9 @@ struct Config {
 
   const ToolSpec* find_tool(std::string_view name) const;
   bool tool_is_allowed(std::string_view name) const;
+
+  // Whether any tool this run may call can end it.
+  bool has_terminating_tool() const;
 };
 
 // Malformed JSON, a missing field and a broken interpreter are the same thing to

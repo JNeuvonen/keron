@@ -7,7 +7,7 @@ namespace Harness {
 std::string_view stop_reason_name(StopReason reason) {
   switch (reason) {
     case StopReason::ModelFinished: return "ModelFinished";
-    case StopReason::SignalTool: return "SignalTool";
+    case StopReason::EndedByTool: return "EndedByTool";
     case StopReason::TurnLimit: return "TurnLimit";
     case StopReason::TokenBudget: return "TokenBudget";
     case StopReason::WallClockBudget: return "WallClockBudget";
@@ -27,7 +27,7 @@ RunResult run_loop(const Config& config, const ModelClient& model, const ToolRun
   while (true) {
     // Budgets are checked before the call that would spend them, so an exhausted
     // budget costs nothing rather than one more turn.
-    if (result.transcript.turns >= config.budget.max_turns) {
+    if (config.budget.max_turns > 0 && result.transcript.turns >= config.budget.max_turns) {
       result.stop_reason = StopReason::TurnLimit;
       return result;
     }
@@ -73,17 +73,21 @@ RunResult run_loop(const Config& config, const ModelClient& model, const ToolRun
         continue;
       }
 
-      if (spec->is_signal()) {
-        result.stop_reason = StopReason::SignalTool;
-        result.signal_tool = call.name;
-        result.signal_arguments = call.arguments_json;
-        return result;
+      // Running and ending are independent: a bare work_complete ends without
+      // executing, while a tool that does real work may also end the run.
+      if (!spec->has_nothing_to_run()) {
+        const ToolInvocation invocation = tools.run(*spec, call.arguments_json);
+        ++result.tool_calls_made;
+        result.transcript.messages.push_back(
+            Message{Role::ToolResult, invocation.output, {}, call.id, !invocation.ok});
       }
 
-      const ToolInvocation invocation = tools.run(*spec, call.arguments_json);
-      ++result.tool_calls_made;
-      result.transcript.messages.push_back(
-          Message{Role::ToolResult, invocation.output, {}, call.id, !invocation.ok});
+      if (spec->ends_loop) {
+        result.stop_reason = StopReason::EndedByTool;
+        result.ending_tool = call.name;
+        result.ending_arguments = call.arguments_json;
+        return result;
+      }
     }
   }
 }

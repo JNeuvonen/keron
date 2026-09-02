@@ -39,7 +39,7 @@ Relative paths resolve against the directory holding the config file.
 | `budget.tokens` | int | yes | live | Checked before the call that would spend them. |
 | `budget.usd` | number | no | parsed | The unit that actually matters; needs a price table to enforce. |
 | `budget.wall_clock_seconds` | int | yes | live | |
-| `budget.max_turns` | int | yes | live | Also accepted top-level as `max_turns`. |
+| `budget.max_turns` | int | no | live | Omit or 0 for no cap — then a tool must set `ends_loop`. Also accepted top-level as `max_turns`. |
 | `transcript_path` | path | no | parsed | Where the run is written for replay and audit. |
 | `allowed_tools` | string[] | no | parsed | Subset of declared tools this run may call. Empty means all. |
 | `tools[]` | array | yes | live | At least one. |
@@ -55,15 +55,22 @@ and available but nothing consumes it yet, because the provider is not wired.
 | `description` | string | yes | The model reads this to decide when to call it. |
 | `input_schema` | object | no | Must be `{"type": "object", ...}`. Defaults to an empty object schema. |
 | `strict` | bool | no | Requires `additionalProperties: false` and `required`. |
+| `ends_loop` | bool | no | Calling this tool stops the run. |
 | `script` | path | one of | Run with `python`. |
 | `exec` | string[] | one of | Arbitrary argv, for tools that are not Python. |
 | `env` | string[] | no | Allowlist. Undeclared variables are **absent** from the child. |
 | `timeout_ms` | int | no | Default 30000. On expiry the process **group** is killed. |
 | `max_output_bytes` | int | no | Default 1 MiB. |
 
-A tool with neither `script` nor `exec` is a **signal tool**: the loop records the
-call and stops without executing anything. That is `work_complete` or
-`needs_human` without the harness knowing what they mean.
+**`ends_loop` is independent of having something to run.** A bare `work_complete`
+ends the run without executing anything; a `submit_filing` could run and then end.
+A tool with neither `script` nor `exec` and no `ends_loop` is inert — almost
+always a forgotten script path — and is rejected.
+
+**When `max_turns` is omitted the model decides when to stop**, so at least one
+tool it is allowed to call must set `ends_loop`. Otherwise the run could only end
+by exhausting a budget, which is a timeout dressed up as a completion. A
+terminating tool excluded by `allowed_tools` does not count.
 
 ### Tool protocol
 

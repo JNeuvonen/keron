@@ -71,11 +71,11 @@ void a_signal_tool_stops_the_run() {
       config, scripted({calls("echo", "{}"), calls("work_complete", R"({"summary":"closed"})")}),
       tools, "close the books");
 
-  check::expect(result.stop_reason == StopReason::SignalTool, "the signal tool stopped the loop");
-  check::expect_eq(result.signal_tool, std::string("work_complete"), "which one fired");
-  check::expect(result.signal_arguments.find("closed") != std::string::npos,
+  check::expect(result.stop_reason == StopReason::EndedByTool, "the terminating tool stopped the loop");
+  check::expect_eq(result.ending_tool, std::string("work_complete"), "which one fired");
+  check::expect(result.ending_arguments.find("closed") != std::string::npos,
                 "and what it said, for the caller to act on");
-  check::expect_eq(result.tool_calls_made, 1, "only the real tool ran; the signal executed nothing");
+  check::expect_eq(result.tool_calls_made, 1, "only the real tool ran; the terminator executed nothing");
 }
 
 // A hallucinated tool name is recoverable, so it is a tool error rather than an abort.
@@ -103,6 +103,40 @@ void a_failing_tool_does_not_stop_the_loop() {
   check::expect(result.transcript.messages[3].is_error, "the failure is marked as one");
   check::expect(result.transcript.messages[3].text.find("refused") != std::string::npos,
                 "with the tool's own explanation");
+}
+
+// With no turn cap the run continues until the model ends it, so a config that
+// would once have been capped now keeps going.
+void an_unset_turn_cap_runs_until_a_tool_ends_it() {
+  Config config = load();
+  config.budget.max_turns = 0;
+  const ToolRunner tools{config};
+
+  const RunResult result = run_loop(
+      config,
+      scripted({calls("echo", "{}"), calls("echo", "{}"), calls("echo", "{}"),
+                calls("echo", "{}"), calls("work_complete", R"({"summary":"done"})")}),
+      tools, "go");
+
+  check::expect(result.stop_reason == StopReason::EndedByTool, "the model ended it");
+  check::expect_eq(result.transcript.turns, 5, "after more turns than the old cap allowed");
+  check::expect_eq(result.tool_calls_made, 4, "the terminator itself executed nothing");
+}
+
+// ends_loop is independent of having something to run.
+void a_tool_can_both_run_and_end_the_run() {
+  Config config = load();
+  ToolSpec* echo = const_cast<ToolSpec*>(config.find_tool("echo"));
+  echo->ends_loop = true;
+  const ToolRunner tools{config};
+
+  const RunResult result =
+      run_loop(config, scripted({calls("echo", R"({"value":7})"), says("unreachable")}), tools, "go");
+
+  check::expect(result.stop_reason == StopReason::EndedByTool, "it ended the run");
+  check::expect_eq(result.tool_calls_made, 1, "and still executed");
+  check::expect(result.transcript.messages.back().text.find("7") != std::string::npos,
+                "its result is in the transcript before the run stops");
 }
 
 void budgets_stop_the_run() {
@@ -146,6 +180,8 @@ int main() {
   a_signal_tool_stops_the_run();
   an_unknown_tool_is_reported_not_fatal();
   a_failing_tool_does_not_stop_the_loop();
+  an_unset_turn_cap_runs_until_a_tool_ends_it();
+  a_tool_can_both_run_and_end_the_run();
   budgets_stop_the_run();
   a_model_error_ends_the_run();
   return check::report("loop");

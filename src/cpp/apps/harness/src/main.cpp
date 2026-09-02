@@ -34,7 +34,9 @@ int main(int argc, char** argv) {
             << "python        " << (config->python.empty() ? "(not needed)" : config->python.string())
             << '\n'
             << "budget        " << config->budget.tokens << " tokens, "
-            << config->budget.wall_clock_seconds << "s, " << config->budget.max_turns << " turns"
+            << config->budget.wall_clock_seconds << "s, "
+            << (config->budget.max_turns > 0 ? std::to_string(config->budget.max_turns) + " turns"
+                                             : std::string("turns unlimited"))
             << (config->budget.usd > 0.0 ? ", $" + std::to_string(config->budget.usd) : "") << '\n'
             << "transcript    "
             << (config->transcript_path.empty() ? "(none)" : config->transcript_path.string())
@@ -42,8 +44,8 @@ int main(int argc, char** argv) {
             << "tools\n";
   for (const Harness::ToolSpec& tool : config->tools) {
     std::cout << "  " << tool.name << "  ";
-    if (tool.is_signal()) {
-      std::cout << "(signal: stops the run)";
+    if (tool.has_nothing_to_run()) {
+      std::cout << "(no-op)";
     } else if (!tool.exec.empty()) {
       std::cout << tool.exec.front();
     } else {
@@ -54,6 +56,7 @@ int main(int argc, char** argv) {
       for (const std::string& name : tool.env) std::cout << ' ' << name;
     }
     if (tool.strict) std::cout << "  strict";
+    if (tool.ends_loop) std::cout << "  ends the run";
     if (!config->tool_is_allowed(tool.name)) std::cout << "  [not allowed this run]";
     std::cout << '\n';
   }

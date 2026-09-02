@@ -70,12 +70,101 @@ bool is_object_schema(const nlohmann::json& schema) {
 
 const std::set<std::string> kEffortLevels{"low", "medium", "high", "xhigh", "max"};
 
+// Shape only: JSON to struct, with defaults filled and paths resolved. Fails on
+// what cannot be read at all; whether the result makes sense is validate_tool's
+// job, so neither function has to do both badly.
+std::expected<ToolSpec, std::string> parse_tool(const nlohmann::json& entry,
+                                                const std::filesystem::path& base_dir) {
+  if (!entry.is_object()) return std::unexpected(std::string("each tool must be an object"));
+
+  static const std::set<std::string> kToolKeys{
+      "name", "description", "input_schema", "strict", "ends_loop",
+      "script", "exec", "env", "timeout_ms", "max_output_bytes"};
+  if (const auto problem = unknown_key(entry, kToolKeys, "tool")) return std::unexpected(*problem);
+
+  ToolSpec tool;
+  try {
+    tool.name = entry.value("name", "");
+    tool.description = entry.value("description", "");
+    // The API requires every tool to carry an object schema. A tool that takes no
+    // arguments still needs one, so synthesize it rather than make the author
+    // write the boilerplate.
+    tool.input_schema = entry.value(
+        "input_schema",
+        nlohmann::json{{"type", "object"}, {"properties", nlohmann::json::object()}});
+    tool.strict = entry.value("strict", false);
+    tool.ends_loop = entry.value("ends_loop", false);
+    tool.script = entry.value("script", "");
+    if (entry.contains("exec")) tool.exec = entry["exec"].get<std::vector<std::string>>();
+    if (entry.contains("env")) tool.env = entry["env"].get<std::vector<std::string>>();
+    tool.timeout_ms = entry.value("timeout_ms", 30000);
+    tool.max_output_bytes = entry.value("max_output_bytes", std::size_t{1024 * 1024});
+  } catch (const nlohmann::json::exception& error) {
+    return std::unexpected(std::string("tool '") + tool.name + "': " + error.what());
+  }
+
+  if (!tool.script.empty()) tool.script = resolve(base_dir, tool.script).string();
+  if (!tool.exec.empty()) tool.exec.front() = resolve(base_dir, tool.exec.front()).string();
+  return tool;
+}
+
+// Everything checkable without leaving this tool: field rules, the schema
+// contract the API will enforce later, and that whatever it names is on disk.
+std::optional<std::string> validate_tool(const ToolSpec& tool) {
+  const std::string where = "tool '" + tool.name + "'";
+
+  if (!is_safe_tool_name(tool.name)) {
+    return "tool name must be 1-64 characters of [A-Za-z0-9_-]: '" + tool.name + "'";
+  }
+  if (tool.description.empty()) return where + " needs a description";
+
+  if (!is_object_schema(tool.input_schema)) {
+    return where + " needs an input_schema with \"type\": \"object\"";
+  }
+  if (tool.strict) {
+    const bool closed = tool.input_schema.contains("additionalProperties") &&
+                        tool.input_schema["additionalProperties"] == false;
+    const bool has_required = tool.input_schema.contains("required") &&
+                              tool.input_schema["required"].is_array();
+    if (!closed || !has_required) {
+      return where + " is strict, so its input_schema needs additionalProperties:false and required";
+    }
+  }
+
+  if (!tool.script.empty() && !tool.exec.empty()) {
+    return where + " sets both script and exec; pick one";
+  }
+  // A tool that runs nothing and ends nothing is inert, and almost certainly a
+  // forgotten script path rather than an intention.
+  if (tool.has_nothing_to_run() && !tool.ends_loop) {
+    return where + " has neither script nor exec, so it must set ends_loop";
+  }
+
+  if (tool.timeout_ms <= 0) return where + " needs a positive timeout_ms";
+  if (tool.max_output_bytes == 0) return where + " needs a positive max_output_bytes";
+
+  std::error_code code;
+  if (!tool.script.empty() && !std::filesystem::is_regular_file(tool.script, code)) {
+    return where + " script not found: " + tool.script;
+  }
+  if (!tool.exec.empty() && !is_executable(tool.exec.front())) {
+    return where + " exec is not an executable file: " + tool.exec.front();
+  }
+  return std::nullopt;
+}
+
 }  // namespace
 
 const ToolSpec* Config::find_tool(std::string_view name) const {
   const auto found = std::find_if(tools.begin(), tools.end(),
                                   [&](const ToolSpec& tool) { return tool.name == name; });
   return found == tools.end() ? nullptr : &*found;
+}
+
+bool Config::has_terminating_tool() const {
+  return std::any_of(tools.begin(), tools.end(), [&](const ToolSpec& tool) {
+    return tool.ends_loop && tool_is_allowed(tool.name);
+  });
 }
 
 bool Config::tool_is_allowed(std::string_view name) const {
@@ -146,7 +235,8 @@ std::expected<Config, ConfigError> load_config(const std::filesystem::path& path
   if (config.budget.max_turns == 0) config.budget.max_turns = document.value("max_turns", 0);
   if (config.budget.tokens <= 0) return fail("budget.tokens must be positive");
   if (config.budget.wall_clock_seconds <= 0) return fail("budget.wall_clock_seconds must be positive");
-  if (config.budget.max_turns <= 0) return fail("max_turns must be positive");
+  if (config.budget.max_turns < 0) return fail("max_turns cannot be negative");
+
 
   if (!document.contains("tools") || !document["tools"].is_array()) {
     return fail("tools must be an array");
@@ -156,73 +246,12 @@ std::expected<Config, ConfigError> load_config(const std::filesystem::path& path
   std::set<std::string> seen;
   bool needs_python = false;
   for (const auto& entry : document["tools"]) {
-    if (!entry.is_object()) return fail("each tool must be an object");
-
-    static const std::set<std::string> kToolKeys{
-        "name", "description", "input_schema", "strict", "script", "exec",
-        "env", "timeout_ms", "max_output_bytes"};
-    if (const auto problem = unknown_key(entry, kToolKeys, "tool")) return fail(*problem);
-
-    ToolSpec tool;
-    tool.name = entry.value("name", "");
-    if (!is_safe_tool_name(tool.name)) {
-      return fail("tool name must be 1-64 characters of [A-Za-z0-9_-]: '" + tool.name + "'");
-    }
-    if (!seen.insert(tool.name).second) return fail("duplicate tool name: " + tool.name);
-
-    tool.description = entry.value("description", "");
-    if (tool.description.empty()) return fail("tool '" + tool.name + "' needs a description");
-
-    // The API requires every tool to carry an object schema. A tool that takes no
-    // arguments still needs one, so synthesize it rather than make the author
-    // write the boilerplate.
-    tool.input_schema = entry.value(
-        "input_schema", nlohmann::json{{"type", "object"}, {"properties", nlohmann::json::object()}});
-    if (!is_object_schema(tool.input_schema)) {
-      return fail("tool '" + tool.name + "' needs an input_schema with \"type\": \"object\"");
-    }
-    tool.strict = entry.value("strict", false);
-    if (tool.strict) {
-      const bool closed = tool.input_schema.contains("additionalProperties") &&
-                          tool.input_schema["additionalProperties"] == false;
-      const bool has_required = tool.input_schema.contains("required") &&
-                                tool.input_schema["required"].is_array();
-      if (!closed || !has_required) {
-        return fail("tool '" + tool.name +
-                    "' is strict, so its input_schema needs additionalProperties:false and required");
-      }
-    }
-    tool.script = entry.value("script", "");
-    if (entry.contains("exec")) tool.exec = entry["exec"].get<std::vector<std::string>>();
-    if (entry.contains("env")) tool.env = entry["env"].get<std::vector<std::string>>();
-    tool.timeout_ms = entry.value("timeout_ms", 30000);
-    tool.max_output_bytes = entry.value("max_output_bytes", std::size_t{1024 * 1024});
-
-    if (!tool.script.empty() && !tool.exec.empty()) {
-      return fail("tool '" + tool.name + "' sets both script and exec; pick one");
-    }
-    if (tool.timeout_ms <= 0) return fail("tool '" + tool.name + "' needs a positive timeout_ms");
-    if (tool.max_output_bytes == 0) {
-      return fail("tool '" + tool.name + "' needs a positive max_output_bytes");
-    }
-
-    if (!tool.script.empty()) {
-      needs_python = true;
-      const auto resolved = resolve(config.base_dir, tool.script);
-      std::error_code code;
-      if (!std::filesystem::is_regular_file(resolved, code)) {
-        return fail("tool '" + tool.name + "' script not found: " + resolved.string());
-      }
-      tool.script = resolved.string();
-    } else if (!tool.exec.empty()) {
-      const auto resolved = resolve(config.base_dir, tool.exec.front());
-      if (!is_executable(resolved)) {
-        return fail("tool '" + tool.name + "' exec is not an executable file: " + resolved.string());
-      }
-      tool.exec.front() = resolved.string();
-    }
-
-    config.tools.push_back(std::move(tool));
+    auto tool = parse_tool(entry, config.base_dir);
+    if (!tool) return fail(tool.error());
+    if (const auto problem = validate_tool(*tool)) return fail(*problem);
+    if (!seen.insert(tool->name).second) return fail("duplicate tool name: " + tool->name);
+    if (!tool->script.empty()) needs_python = true;
+    config.tools.push_back(std::move(*tool));
   }
 
   if (document.contains("allowed_tools")) {
@@ -246,6 +275,15 @@ std::expected<Config, ConfigError> load_config(const std::filesystem::path& path
     }
   } else if (!python.empty()) {
     config.python = resolve(config.base_dir, python);
+  }
+
+  // Without a turn cap the model decides when to stop, which is only safe if it
+  // has something to stop with. Otherwise the run can only end by exhausting a
+  // budget, which is a timeout dressed up as a completion.
+  if (config.budget.max_turns == 0 && !config.has_terminating_tool()) {
+    return fail(
+        "max_turns is unset, so at least one allowed tool must set ends_loop; "
+        "otherwise nothing can end the run");
   }
 
   return config;
