@@ -93,6 +93,25 @@ void runaway_output_is_capped() {
   check::expect(result.truncated, "reported as truncated");
 }
 
+// Run parameters reach every child without being declared; secrets still do not.
+void config_env_propagates_but_process_env_does_not() {
+  ::setenv("HARNESS_TEST_SECRET", "should-not-leak", 1);
+
+  const Config config = load();
+  const ToolRunner runner{config};
+  // env_probe declares HARNESS_TEST_ALLOWED and nothing else.
+  const ToolInvocation result = runner.run(*config.find_tool("env_probe"), "{}");
+
+  check::expect(result.ok, "the probe ran");
+  check::expect_eq(config.env.at("RUN_PARAMETER"), std::string("from-the-config"),
+                   "the config declares a run parameter");
+
+  check::expect(result.output.find("from-the-config") != std::string::npos,
+                "and the child sees it without having declared it");
+  check::expect(result.output.find("should-not-leak") == std::string::npos,
+                "while an undeclared process variable still never arrives");
+}
+
 // A credential meant for one tool must be absent from another, not merely unused.
 void the_environment_allowlist_bites() {
   ::setenv("HARNESS_TEST_ALLOWED", "visible", 1);
@@ -142,6 +161,7 @@ int main() {
   a_failing_tool_reports_why();
   a_hung_tool_is_killed();
   runaway_output_is_capped();
+  config_env_propagates_but_process_env_does_not();
   the_environment_allowlist_bites();
   tools_run_in_the_home();
   return check::report("tool_runner");

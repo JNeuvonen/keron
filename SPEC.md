@@ -231,18 +231,22 @@ a path; write `./foo.py`.
 "env": { "CLIENT_ID": "2345678-0", "PERIOD": "2026-09" }
 ```
 
-Values a tool receives **if it names them in its own `env`**. The per-tool list
-stays the single place that answers what a tool can see; this only says where a
-value comes from.
+Run parameters, handed to **every** tool and to the context provider
+automatically. Nothing has to declare them, because nothing here is secret — a
+config file gets logged, committed and diffed, and everything in it reaches every
+child anyway.
 
-Resolution is config first, then the harness's own environment. So a run
-parameter lives in the config, and **a secret never has to appear in a file** —
-the scheduler sets it in the harness's environment and the tool names it:
+Secrets take the other path: set in the harness's own environment and named in
+one tool's `env`, so a credential never appears in a file and never reaches a
+tool that did not ask for it.
 
 ```json
-"env": { "CLIENT_ID": "2345678-0" },
-"tools": [{ "name": "postgres_query", "env": ["TENANT_DSN", "CLIENT_ID"], ... }]
+"env": { "CLIENT_ID": "2345678-0", "PERIOD": "2026-09" },
+"tools": [{ "name": "postgres_query", "env": ["TENANT_DSN"], ... }]
 ```
+
+Here every tool sees `CLIENT_ID` and `PERIOD`; only `postgres_query` sees
+`TENANT_DSN`.
 
 A tool may only declare a variable that resolves somewhere; otherwise it would be
 silently absent in the child. For a genuinely optional variable, declare a
@@ -259,7 +263,7 @@ the child's environment rather than fail.
 | `strict` | bool | no | Requires `additionalProperties: false` and `required`. |
 | `ends_loop` | bool | no | Calling this tool stops the run. |
 | `exec` | string[] | unless `ends_loop` | argv. See **Executables** below. |
-| `env` | string[] | no | Allowlist. Undeclared variables are **absent** from the child. |
+| `env` | string[] | no | Names pulled from the harness's own environment, for this tool only. The config's `env` arrives regardless. |
 | `timeout_ms` | int | no | Default 30000. On expiry the process **group** is killed. |
 | `max_output_bytes` | int | no | Default 1 MiB. |
 

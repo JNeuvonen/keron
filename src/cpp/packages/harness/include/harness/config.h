@@ -112,8 +112,9 @@ struct ToolSpec {
   // against the config file's directory and required to exist.
   std::vector<std::string> exec;
 
-  // Allowlist. A tool receives these variables from the harness environment and
-  // nothing else, so a credential meant for one tool cannot be read by another.
+  // Names pulled from the harness's own environment, for this tool only. The
+  // config's `env` arrives regardless; this is how a credential reaches one tool
+  // without reaching the others.
   std::vector<std::string> env;
 
   int timeout_ms = 30000;
@@ -169,13 +170,13 @@ struct Config {
   // error worth surfacing.
   std::map<std::string, Executable> executables;
 
-  // Values handed to tools that ask for them. This is for run parameters — a
-  // client id, a period — not for secrets: a config file gets logged, committed
-  // and diffed. A secret reaches a tool by being set in the harness's own
-  // environment and named in that tool's `env`, so it never appears in a file.
+  // Run parameters — a client id, a period — handed to every tool and to the
+  // context provider automatically. Not for secrets: a config file gets logged,
+  // committed and diffed, and everything here reaches every child.
   //
-  // A tool still has to list a name in its own `env` to receive it. The per-tool
-  // list stays the single place that answers what a tool can see.
+  // A secret takes the other path: set in the harness's own environment and named
+  // in one tool's `env`, so it never appears in a file and never reaches a tool
+  // that did not ask for it.
   std::map<std::string, std::string> env;
 
   Budget budget;

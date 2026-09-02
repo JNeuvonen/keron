@@ -8,6 +8,7 @@
 #include <poll.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <map>
 #include <vector>
 
 #include <nlohmann/json.hpp>
@@ -44,12 +45,19 @@ std::vector<std::string> build_argv(const Config& config, const std::vector<std:
 // unused by it.
 std::vector<std::string> build_environment(const Config& config,
                                            const std::vector<std::string>& names) {
-  std::vector<std::string> environment;
+  // Run parameters reach every child; nothing declared them because nothing had
+  // to. Secrets do not live here, so there is nothing to withhold.
+  std::map<std::string, std::string> resolved = config.env;
+
+  // Then whatever this child alone asked for, which is how a credential from the
+  // harness's environment reaches one tool and not the others.
   for (const std::string& name : names) {
-    if (const auto value = config.environment_value(name)) {
-      environment.push_back(name + "=" + *value);
-    }
+    if (const auto value = config.environment_value(name)) resolved[name] = *value;
   }
+
+  std::vector<std::string> environment;
+  environment.reserve(resolved.size());
+  for (const auto& [name, value] : resolved) environment.push_back(name + "=" + value);
   return environment;
 }
 

@@ -27,10 +27,6 @@
       "python",
       "examples/context/chart_of_accounts.py"
     ],
-    "env": [
-      "CLIENT_ID",
-      "PERIOD"
-    ],
     "timeout_ms": 10000
   },
   "compaction": {
@@ -71,9 +67,7 @@
       },
       "strict": true,
       "env": [
-        "TENANT_DSN",
-        "CLIENT_ID",
-        "PERIOD"
+        "TENANT_DSN"
       ],
       "timeout_ms": 30000,
       "max_output_bytes": 1000000,

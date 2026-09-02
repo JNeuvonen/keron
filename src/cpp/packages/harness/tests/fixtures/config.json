@@ -9,6 +9,9 @@
     }
   ],
   "agent_role": "test",
+  "env": {
+    "RUN_PARAMETER": "from-the-config"
+  },
   "executables": {
     "python": {
       "path": "/usr/bin/python3",
