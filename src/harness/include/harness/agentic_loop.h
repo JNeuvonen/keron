@@ -13,7 +13,11 @@ class AgenticLoop {
   AgenticLoop(const Config& config);
   ~AgenticLoop();
 
-  void run_agent();
+  // Steps the root agent until it is done, then returns. The loop never decides
+  // whether to run again — the caller reads the outcome and decides that.
+  void run_agent(const std::string& task);
+
+  const Agent& root() const { return *root_agent_; }
 
  private:
   const Config& config_;
