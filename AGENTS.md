@@ -1,5 +1,7 @@
 # genericharness
 
+**[PROJECT_GOAL.md](PROJECT_GOAL.md) is the authority on what belongs here.**
+
 A domain-free agentic tool-calling loop. It knows about a model, a system
 prompt, a set of declared tools, and budgets. It knows nothing else.
 
