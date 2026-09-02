@@ -27,7 +27,7 @@ std::filesystem::path fixtures() { return std::filesystem::path(FIXTURE_DIR); }
 // One endpoint, reused by every hand-built config below.
 constexpr const char* kTestModel =
     R"({"id":"test","base_url":"http://localhost:1/v1","wire_model_id":"m",)"
-    R"("api_key_env":"HARNESS_TEST_KEY"})";
+    R"("api_key_env":"HARNESS_TEST_KEY","context_tokens":100000})";
 
 // Writes a variant of the fixture config into a temp dir that still points at the
 // fixture scripts, so each case changes exactly one thing.

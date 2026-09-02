@@ -35,6 +35,7 @@ Relative paths resolve against the directory holding the config file.
 | `models` | object[] | yes | live | Endpoints, tried in order. See below. |
 | `system_prompt` | string | yes | live | A file inside the home's prompt library. |
 | `context` | object | no | live | Fetches dynamic context at run start. See below. |
+| `compaction` | object | no | live | When and how to prune. See below. |
 | `executables` | object | when a tool runs something | live | Named programs. See below. |
 | `env` | object | no | live | Values handed to tools that ask for them. See below. |
 | `budget.tokens` | int | yes | live | Checked before the call that would spend them. |
@@ -100,14 +101,45 @@ of accounts, the period being closed, the coding rules learned so far. Run **onc
 at the start**, on the same subprocess protocol as a tool — one JSON value on
 stdout, exit 0.
 
-**Its output joins the task in the first user message, not the system prompt.**
-The system prompt is the cached prefix, and prefix caching is byte-exact; per-run
-content there would cold-start the cache on every run. Keeping the prompt
-identical across runs is worth more than the marginal authority of system-role
-text.
+**Its output becomes a section of the assembled system prompt.** The prompt is
+built at run start from three parts in a fixed order — an environment section the
+harness generates, the named prompt file verbatim, then this context — so a
+prompt file can stay about *how to work* while the facts about *this* run come
+from somewhere that can be current.
+
+The order is fixed because the result is the cached prefix and reordering it
+would cost a cache miss.
 
 A failing provider stops the run before a token is spent. An agent coding entries
 against a chart of accounts it could not read is worse than no run at all.
+
+### `compaction`
+
+```json
+"compaction": {
+  "threshold": 0.75,
+  "tool_output_max_chars": 2000,
+  "protect_recent_messages": 8
+}
+```
+
+When a request's prompt reaches `threshold` of the model's `context_tokens`, the
+oldest tool results are truncated. Tool output dominates a long run — two hundred
+query results dwarf any prompt — so cutting them buys the most room for the least
+loss, and the most recent messages are left intact because the model needs its
+working state more than the twentieth result from an hour ago.
+
+Truncation is marked in the text, so the model can tell a cut result from a short
+one, and it happens once per message.
+
+Pruning is deterministic and costs no tokens, which matters precisely when a run
+is near its limit. If there is nothing left to cut and the prompt is already past
+the window, the run stops as `ContextExhausted` rather than sending a request that
+can only fail.
+
+The token count comes from the provider's own accounting on the previous
+response, not from a tokenizer of ours — a second opinion could disagree with the
+thing actually enforcing the limit.
 
 ### `models`
 
@@ -139,6 +171,9 @@ entries with one name each.
 request body. That is where anything provider-specific goes — a beta header,
 `reasoning_effort`, `temperature` — so the harness needs no field per vendor and
 no top-level `effort` or `betas`.
+
+`context_tokens` is the endpoint's window, per model because it varies by an
+order of magnitude between them, and it is what compaction measures against.
 
 `api_key_env` **names the variable holding the key, never the key.** It must
 resolve, by the same rule as a tool's environment.

@@ -37,6 +37,29 @@ struct ModelEndpoint {
   // Merged into the request body. Where reasoning_effort, temperature or any
   // other provider knob goes, for the same reason.
   nlohmann::json params;
+
+  // The endpoint's context window. Per model because it varies by an order of
+  // magnitude between them, and compaction is measured against it.
+  std::int64_t context_tokens = 0;
+};
+
+// When the transcript approaches the window, old tool results are truncated
+// oldest-first. Tool output dominates a long run — two hundred query results
+// dwarf any prompt — so pruning them buys the most room for the least loss.
+struct Compaction {
+  // Fraction of the model's context_tokens at which pruning starts.
+  double threshold = 0.75;
+
+  // What a pruned tool result is cut down to.
+  std::size_t tool_output_max_chars = 2000;
+
+  // Recent turns are left intact: the model needs its immediate working state
+  // far more than it needs the twentieth query result from an hour ago.
+  int protect_recent_messages = 8;
+
+  std::int64_t trigger_tokens(std::int64_t context_tokens) const {
+    return static_cast<std::int64_t>(static_cast<double>(context_tokens) * threshold);
+  }
 };
 
 // Fetches whatever a run needs to know that a prompt file cannot hold: this
@@ -131,6 +154,7 @@ struct Config {
   std::string system_prompt;       // its contents, verbatim
 
   ContextProvider context;
+  Compaction compaction;
 
   // Every program any tool may run. All of them are validated at load, whether
   // referenced or not: a stale entry pointing at a missing binary is a config

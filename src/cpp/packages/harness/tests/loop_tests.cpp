@@ -180,9 +180,9 @@ void a_model_error_ends_the_run() {
   check::expect(result.transcript.messages.back().is_error, "and is recorded in the transcript");
 }
 
-// Context is fetched once and joins the task in the first user message, leaving
-// the system prompt byte-identical so its cache survives across runs.
-void context_reaches_the_first_user_message() {
+// The system prompt is assembled at run start: environment the harness knows,
+// then the prompt file, then whatever the context provider fetched.
+void context_is_assembled_into_the_system_prompt() {
   Config config = load();
   config.context.exec = {config.executables.at("python").path,
                          (std::filesystem::path(FIXTURE_DIR) / "context_tool.py").string()};
@@ -193,11 +193,75 @@ void context_reaches_the_first_user_message() {
   check::expect(result.stop_reason == StopReason::ModelFinished, "the run proceeded");
   const auto& system = result.transcript.messages[0];
   const auto& first_user = result.transcript.messages[1];
-  check::expect_eq(system.text, config.system_prompt, "the system prompt is untouched");
-  check::expect(first_user.text.find("CHART:") != std::string::npos,
-                "the context landed in the first user message");
-  check::expect(first_user.text.find("close September") != std::string::npos,
-                "alongside the task");
+
+  check::expect(system.text.find("<environment>") != std::string::npos,
+                "the harness contributes what it knows");
+  check::expect(system.text.find(config.system_prompt) != std::string::npos,
+                "the prompt file is included verbatim");
+  check::expect(system.text.find("CHART:") != std::string::npos,
+                "and the fetched context");
+  check::expect(system.text.find("<environment>") < system.text.find(config.system_prompt),
+                "in a stable order, because this is the cached prefix");
+
+  check::expect_eq(first_user.text, std::string("close September"),
+                   "the first user message is the task and nothing else");
+}
+
+// Pruning is deterministic and free: a run near its limit must not have to spend
+// tokens to make room for tokens.
+void old_tool_output_is_pruned_and_recent_output_is_not() {
+  Config config = load();
+  config.compaction.tool_output_max_chars = 50;
+  config.compaction.protect_recent_messages = 2;
+
+  Transcript transcript;
+  transcript.messages.push_back(Message{Role::System, "prompt", {}, {}, false});
+  for (int index = 0; index < 5; ++index) {
+    transcript.messages.push_back(
+        Message{Role::ToolResult, std::string(500, 'x'), {}, "call", false});
+  }
+  const std::size_t before = transcript.messages.back().text.size();
+
+  const PruneResult pruned = prune_tool_output(transcript, config.compaction);
+  check::expect(pruned.did_anything(), "something was pruned");
+  check::expect_eq(pruned.messages_pruned, 3, "all but the protected tail");
+  check::expect(transcript.messages[1].text.size() < 200, "an old result was cut");
+  check::expect(transcript.messages[1].text.find("truncated") != std::string::npos,
+                "and says so, so the model does not read it as a short answer");
+  check::expect_eq(transcript.messages.back().text.size(), before, "the newest is untouched");
+  check::expect_eq(transcript.messages[0].text, std::string("prompt"),
+                   "and the system prompt is never pruned");
+
+  check::expect(!prune_tool_output(transcript, config.compaction).did_anything(),
+                "a second pass finds nothing left to cut");
+}
+
+// Crossing the threshold prunes rather than failing.
+void crossing_the_threshold_prunes() {
+  Config config = load();
+  config.compaction.tool_output_max_chars = 20;
+  config.compaction.protect_recent_messages = 1;
+  const std::int64_t window = config.models.front().context_tokens;
+
+  // The window and the spend budget are different limits; raise the latter so
+  // this exercises the former.
+  config.budget.tokens = window * 100;
+  config.budget.max_turns = 3;
+
+  // Every turn reports a prompt past 75% of the window, and calls a tool whose
+  // output is long enough to be worth cutting.
+  const std::string payload = R"({"value":")" + std::string(200, 'x') + R"("})";
+  auto over_budget = [&](const Config&, const Transcript&) {
+    ModelResponse response;
+    response.tool_calls.push_back(ToolCall{"call-1", "echo", payload});
+    response.usage = Usage{static_cast<std::int64_t>(window * 0.9), 5};
+    return response;
+  };
+  const ToolRunner tools{config};
+
+  const RunResult result = run_loop(config, over_budget, tools, "go");
+  check::expect(result.stop_reason == StopReason::TurnLimit, "the run continued to its cap");
+  check::expect(result.prunes > 0, "and pruned on the way rather than failing");
 }
 
 // A run that cannot read its context should not start: an agent coding against a
@@ -230,7 +294,9 @@ int main() {
   a_tool_can_both_run_and_end_the_run();
   budgets_stop_the_run();
   a_model_error_ends_the_run();
-  context_reaches_the_first_user_message();
+  context_is_assembled_into_the_system_prompt();
+  old_tool_output_is_pruned_and_recent_output_is_not();
+  crossing_the_threshold_prunes();
   a_failing_context_stops_the_run();
   return check::report("loop");
 }

@@ -1,8 +1,38 @@
 #include <harness/loop.h>
 
+#include <harness/prompt.h>
+
+#include <algorithm>
 #include <chrono>
 
 namespace Harness {
+
+PruneResult prune_tool_output(Transcript& transcript, const Compaction& policy) {
+  PruneResult result;
+  if (transcript.messages.empty()) return result;
+
+  const std::size_t protected_from =
+      transcript.messages.size() > static_cast<std::size_t>(policy.protect_recent_messages)
+          ? transcript.messages.size() - static_cast<std::size_t>(policy.protect_recent_messages)
+          : 0;
+
+  for (std::size_t index = 0; index < protected_from; ++index) {
+    Message& message = transcript.messages[index];
+    if (message.role != Role::ToolResult || message.pruned) continue;
+    if (message.text.size() <= policy.tool_output_max_chars) continue;
+
+    const std::size_t before = message.text.size();
+    message.text.resize(policy.tool_output_max_chars);
+    // Say so in the transcript: a model that cannot tell truncation from a short
+    // answer will draw conclusions from the wrong thing.
+    message.text += "\n... [truncated, " + std::to_string(before - policy.tool_output_max_chars) +
+                    " characters removed to make room]";
+    message.pruned = true;
+    ++result.messages_pruned;
+    result.characters_freed += before - message.text.size();
+  }
+  return result;
+}
 
 std::string_view stop_reason_name(StopReason reason) {
   switch (reason) {
@@ -13,6 +43,7 @@ std::string_view stop_reason_name(StopReason reason) {
     case StopReason::WallClockBudget: return "WallClockBudget";
     case StopReason::ModelError: return "ModelError";
     case StopReason::ContextUnavailable: return "ContextUnavailable";
+    case StopReason::ContextExhausted: return "ContextExhausted";
   }
   return "Unknown";
 }
@@ -22,12 +53,8 @@ RunResult run_loop(const Config& config, const ModelClient& model, const ToolRun
   const auto started = std::chrono::steady_clock::now();
 
   RunResult result;
-  result.transcript.messages.push_back(Message{Role::System, config.system_prompt, {}, {}, false});
 
-  // Context joins the task in the first user message, not the system prompt: the
-  // system prompt is the cached prefix and per-run content there would cold-start
-  // the cache on every run.
-  std::string opening = std::move(task);
+  std::string context;
   if (config.context.is_set()) {
     const ToolInvocation fetched = tools.run(config.context);
     if (!fetched.ok) {
@@ -36,9 +63,12 @@ RunResult run_loop(const Config& config, const ModelClient& model, const ToolRun
       result.stop_reason = StopReason::ContextUnavailable;
       return result;
     }
-    opening = fetched.output + "\n\n" + opening;
+    context = fetched.output;
   }
-  result.transcript.messages.push_back(Message{Role::User, std::move(opening), {}, {}, false});
+
+  const PromptSections prompt = build_prompt(config, context);
+  result.transcript.messages.push_back(Message{Role::System, prompt.joined(), {}, {}, false});
+  result.transcript.messages.push_back(Message{Role::User, std::move(task), {}, {}, false});
 
   while (true) {
     // Budgets are checked before the call that would spend them, so an exhausted
@@ -60,6 +90,7 @@ RunResult run_loop(const Config& config, const ModelClient& model, const ToolRun
 
     const ModelResponse response = model(config, result.transcript);
     ++result.transcript.turns;
+    result.transcript.prompt_tokens = response.usage.input_tokens;
     result.transcript.usage.input_tokens += response.usage.input_tokens;
     result.transcript.usage.output_tokens += response.usage.output_tokens;
 
@@ -76,6 +107,19 @@ RunResult run_loop(const Config& config, const ModelClient& model, const ToolRun
     if (response.tool_calls.empty()) {
       result.stop_reason = StopReason::ModelFinished;
       return result;
+    }
+
+    const std::int64_t window = config.models.empty() ? 0 : config.models.front().context_tokens;
+    if (window > 0 && result.transcript.prompt_tokens >= config.compaction.trigger_tokens(window)) {
+      const PruneResult pruned = prune_tool_output(result.transcript, config.compaction);
+      if (pruned.did_anything()) {
+        ++result.prunes;
+      } else if (result.transcript.prompt_tokens >= window) {
+        // Already over the window with nothing left to cut: continuing would
+        // only produce a provider error, so stop and say why.
+        result.stop_reason = StopReason::ContextExhausted;
+        return result;
+      }
     }
 
     for (const ToolCall& call : response.tool_calls) {

@@ -10,6 +10,14 @@
 
 namespace Harness {
 
+// Truncates the oldest tool results, leaving the most recent messages intact.
+// Tool output dominates a long run, and the model needs its immediate working
+// state far more than the twentieth query result from an hour ago.
+//
+// Deterministic and free: no model call, so a run near its limit does not have
+// to spend tokens to make room for tokens.
+PruneResult prune_tool_output(Transcript& transcript, const Compaction& policy);
+
 enum class StopReason {
   ModelFinished,    // the model replied without calling a tool
   EndedByTool,      // a tool marked ends_loop was called; the consumer defines what it means
@@ -18,6 +26,7 @@ enum class StopReason {
   WallClockBudget,
   ModelError,
   ContextUnavailable,  // the context provider failed; the run never started
+  ContextExhausted,    // over the window with nothing left to prune
 };
 
 std::string_view stop_reason_name(StopReason reason);
@@ -41,6 +50,7 @@ struct RunResult {
   std::string ending_arguments;   // the arguments it was called with, verbatim
   Transcript transcript;
   int tool_calls_made = 0;
+  int prunes = 0;
 };
 
 // Runs until the model stops calling tools, a signal tool fires, or a budget is

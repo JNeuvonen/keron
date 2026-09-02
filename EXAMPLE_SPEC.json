@@ -10,13 +10,15 @@
       },
       "params": {
         "reasoning_effort": "high"
-      }
+      },
+      "context_tokens": 1000000
     },
     {
       "id": "local",
       "base_url": "http://localhost:8000/v1",
       "wire_model_id": "qwen3-coder",
-      "api_key_env": "LOCAL_LLM_KEY"
+      "api_key_env": "LOCAL_LLM_KEY",
+      "context_tokens": 200000
     }
   ],
   "system_prompt": "close.md",
@@ -30,6 +32,11 @@
       "PERIOD"
     ],
     "timeout_ms": 10000
+  },
+  "compaction": {
+    "threshold": 0.75,
+    "tool_output_max_chars": 2000,
+    "protect_recent_messages": 8
   },
   "executables": {
     "python": {

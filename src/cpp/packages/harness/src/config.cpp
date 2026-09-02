@@ -87,8 +87,8 @@ bool is_valid_environment_name(std::string_view name) {
 std::expected<ModelEndpoint, std::string> parse_model(const nlohmann::json& entry) {
   if (!entry.is_object()) return std::unexpected(std::string("each model must be an object"));
 
-  static const std::set<std::string> kKeys{"id", "base_url", "wire_model_id",
-                                           "api_key_env", "headers", "params"};
+  static const std::set<std::string> kKeys{"id",      "base_url", "wire_model_id", "api_key_env",
+                                           "headers", "params",   "context_tokens"};
   if (const auto problem = unknown_key(entry, kKeys, "model")) return std::unexpected(*problem);
 
   ModelEndpoint model;
@@ -101,6 +101,7 @@ std::expected<ModelEndpoint, std::string> parse_model(const nlohmann::json& entr
       model.headers = entry["headers"].get<std::map<std::string, std::string>>();
     }
     model.params = entry.value("params", nlohmann::json::object());
+    model.context_tokens = entry.value("context_tokens", std::int64_t{0});
   } catch (const nlohmann::json::exception& error) {
     return std::unexpected(std::string("model '") + model.id + "': " + error.what());
   }
@@ -119,6 +120,9 @@ std::optional<std::string> validate_model(const ModelEndpoint& model, const Conf
     return where + " needs a wire_model_id, the name this endpoint knows it by";
   }
   if (!model.params.is_object()) return where + " params must be an object";
+  // Without it there is nothing to measure compaction against, and a run would
+  // simply fail when it outgrew the window.
+  if (model.context_tokens <= 0) return where + " needs a positive context_tokens";
 
   if (model.api_key_env.empty()) return where + " needs an api_key_env";
   if (!is_valid_environment_name(model.api_key_env)) {
@@ -362,7 +366,7 @@ std::expected<Config, ConfigError> load_config(const std::filesystem::path& path
 
   static const std::set<std::string> kTopLevel{
       "models", "system_prompt",
-      "context", "executables", "env", "budget", "max_turns",
+      "context", "compaction", "executables", "env", "budget", "max_turns",
       "tools"};
   if (const auto problem = unknown_key(document, kTopLevel, "config")) return fail(*problem);
 
@@ -478,6 +482,29 @@ std::expected<Config, ConfigError> load_config(const std::filesystem::path& path
     }
     if (!seen.insert(tool->name).second) return fail("duplicate tool name: " + tool->name);
     config.tools.push_back(std::move(*tool));
+  }
+
+  if (document.contains("compaction")) {
+    const auto& entry = document["compaction"];
+    if (!entry.is_object()) return fail("compaction must be an object");
+    static const std::set<std::string> kKeys{"threshold", "tool_output_max_chars",
+                                             "protect_recent_messages"};
+    if (const auto problem = unknown_key(entry, kKeys, "compaction")) return fail(*problem);
+
+    config.compaction.threshold = entry.value("threshold", 0.75);
+    config.compaction.tool_output_max_chars =
+        entry.value("tool_output_max_chars", std::size_t{2000});
+    config.compaction.protect_recent_messages = entry.value("protect_recent_messages", 8);
+
+    if (config.compaction.threshold <= 0.0 || config.compaction.threshold > 1.0) {
+      return fail("compaction.threshold must be between 0 and 1");
+    }
+    if (config.compaction.tool_output_max_chars == 0) {
+      return fail("compaction.tool_output_max_chars must be positive");
+    }
+    if (config.compaction.protect_recent_messages < 0) {
+      return fail("compaction.protect_recent_messages cannot be negative");
+    }
   }
 
   if (document.contains("context")) {

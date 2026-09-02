@@ -2,6 +2,7 @@ add_library(harness
   src/config.cpp
   src/tool_runner.cpp
   src/loop.cpp
+  src/prompt.cpp
 )
 target_include_directories(harness PUBLIC include)
 target_link_libraries(harness PUBLIC nlohmann_json::nlohmann_json)

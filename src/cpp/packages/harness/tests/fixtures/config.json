@@ -4,7 +4,8 @@
       "id": "test",
       "base_url": "http://localhost:1/v1",
       "wire_model_id": "test-model",
-      "api_key_env": "HARNESS_TEST_KEY"
+      "api_key_env": "HARNESS_TEST_KEY",
+      "context_tokens": 200000
     }
   ],
   "system_prompt": "system_prompt.md",

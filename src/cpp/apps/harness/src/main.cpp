@@ -50,7 +50,7 @@ int main(int argc, char** argv) {
   std::cout << "models\n";
   for (const Harness::ModelEndpoint& model : config->models) {
     std::cout << "  " << model.id << "  " << model.wire_model_id << "  " << model.base_url
-              << "  key " << model.api_key_env;
+              << "  key " << model.api_key_env << "  " << model.context_tokens << " tok";
     if (!model.headers.empty()) std::cout << "  +" << model.headers.size() << " header(s)";
     if (!model.params.empty()) std::cout << "  " << model.params.dump();
     std::cout << '\n';
@@ -60,6 +60,8 @@ int main(int argc, char** argv) {
 
             << "system        " << config->system_prompt_name << " ("
             << config->system_prompt.size() << " bytes)\n"
+            << "compaction    prunes tool output at "
+            << static_cast<int>(config->compaction.threshold * 100) << "% of the window\n"
             << "budget        " << config->budget.tokens << " tokens, "
             << config->budget.wall_clock_seconds << "s, "
             << (config->budget.max_turns > 0 ? std::to_string(config->budget.max_turns) + " turns"
