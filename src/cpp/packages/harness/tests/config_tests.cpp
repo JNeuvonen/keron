@@ -23,7 +23,7 @@ std::filesystem::path write_variant(const std::string& name, const std::string& 
 }
 
 std::string base_config(const std::string& tools, const std::string& extra = "") {
-  return std::string("{\"model\":\"m\",\"system_prompt_file\":\"") +
+  return std::string("{\"models\":[\"m\"],\"system_prompt_file\":\"") +
          (fixtures() / "system_prompt.md").string() +
          "\",\"executables\":{\"python\":\"" + PYTHON_PATH +
          "\"},\"max_turns\":5,\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10}" +
@@ -42,7 +42,7 @@ void the_fixture_config_loads() {
     check::expect(false, "error: " + config.error().message);
     return;
   }
-  check::expect_eq(config->model, std::string("test-model"), "model");
+  check::expect_eq(config->primary_model(), std::string("test-model"), "model");
   check::expect_eq(config->tools.size(), std::size_t{8}, "all tools parsed");
   check::expect(!config->system_prompt.empty(), "the prompt file was read, not just located");
 
@@ -76,7 +76,9 @@ void a_broken_config_never_starts() {
     check::expect(!config.has_value(), because);
   };
 
-  rejects("no_model", "{\"system_prompt_file\":\"x\"}", "model is required");
+  rejects("no_models", "{\"system_prompt_file\":\"x\"}", "models is required");
+  rejects("empty_models", "{\"models\":[],\"system_prompt_file\":\"x\"}",
+          "an empty models list names nothing to run");
   rejects("bad_json", "{ not json", "malformed JSON is rejected");
   rejects("no_tools", base_config(""), "a run with no tools is pointless");
   rejects("dup", script_tool("echo", "echo_tool.py").empty() ? "" :
@@ -98,7 +100,7 @@ void a_broken_config_never_starts() {
           base_config("{\"name\":\"a\",\"description\":\"d\",\"exec\":[\"/nope/missing\"]}"),
           "an exec target that is not executable is rejected");
   rejects("zero_budget",
-          std::string("{\"model\":\"m\",\"system_prompt_file\":\"") +
+          std::string("{\"models\":[\"m\"],\"system_prompt_file\":\"") +
               (fixtures() / "system_prompt.md").string() +
               "\",\"max_turns\":5,\"budget\":{\"tokens\":0,\"wall_clock_seconds\":10},\"tools\":[" +
               "{\"name\":\"a\",\"description\":\"d\"}]}",
@@ -109,7 +111,7 @@ void a_broken_config_never_starts() {
 void a_broken_interpreter_never_starts() {
   const auto missing = load_config(write_variant(
       "no_python",
-      std::string("{\"model\":\"m\",\"system_prompt_file\":\"") +
+      std::string("{\"models\":[\"m\"],\"system_prompt_file\":\"") +
           (fixtures() / "system_prompt.md").string() +
           "\",\"python\":\"/nonexistent/python\",\"max_turns\":5," +
           "\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},\"tools\":[" +
@@ -120,7 +122,7 @@ void a_broken_interpreter_never_starts() {
   // succeeds by accident, so use something that will not.
   const auto not_python = load_config(write_variant(
       "false_python",
-      std::string("{\"model\":\"m\",\"system_prompt_file\":\"") +
+      std::string("{\"models\":[\"m\"],\"system_prompt_file\":\"") +
           (fixtures() / "system_prompt.md").string() +
           "\",\"python\":\"/bin/false\",\"max_turns\":5," +
           "\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},\"tools\":[" +
@@ -129,7 +131,7 @@ void a_broken_interpreter_never_starts() {
 
   const auto omitted = load_config(write_variant(
       "python_omitted",
-      std::string("{\"model\":\"m\",\"system_prompt_file\":\"") +
+      std::string("{\"models\":[\"m\"],\"system_prompt_file\":\"") +
           (fixtures() / "system_prompt.md").string() +
           "\",\"max_turns\":5,\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},\"tools\":[" +
           script_tool("a", "echo_tool.py") + "]}"));
@@ -138,7 +140,7 @@ void a_broken_interpreter_never_starts() {
   // A config with only signal tools needs no interpreter at all.
   const auto signals_only = load_config(write_variant(
       "signals_only",
-      std::string("{\"model\":\"m\",\"system_prompt_file\":\"") +
+      std::string("{\"models\":[\"m\"],\"system_prompt_file\":\"") +
           (fixtures() / "system_prompt.md").string() +
           "\",\"max_turns\":5,\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},\"tools\":[" +
           "{\"name\":\"done\",\"description\":\"d\",\"ends_loop\":true}]}"));
@@ -155,8 +157,9 @@ void the_shipped_example_spec_is_valid() {
     check::expect(false, "error: " + config.error().message);
     return;
   }
-  check::expect_eq(config->model, std::string("claude-opus-5"), "model");
-  check::expect_eq(config->fallback_model, std::string("claude-sonnet-5"), "fallback");
+  check::expect_eq(config->models.size(), std::size_t{2}, "two models");
+  check::expect_eq(config->primary_model(), std::string("claude-opus-5"), "the preferred one");
+  check::expect_eq(config->models.back(), std::string("claude-sonnet-5"), "then the fallback");
   check::expect_eq(config->effort, std::string("high"), "effort");
   check::expect_eq(config->betas.size(), std::size_t{1}, "betas");
   check::expect(config->budget.usd > 2.0, "usd budget parsed");
@@ -216,7 +219,7 @@ void an_unset_turn_cap_requires_a_terminating_tool() {
   const std::string prompt = (fixtures() / "system_prompt.md").string();
   const auto with_terminator = load_config(write_variant(
       "no_cap_ok",
-      "{\"model\":\"m\",\"system_prompt_file\":\"" + prompt +
+      "{\"models\":[\"m\"],\"system_prompt_file\":\"" + prompt +
           "\",\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},\"tools\":["
           "{\"name\":\"done\",\"description\":\"d\",\"ends_loop\":true}]}"));
   check::expect(with_terminator.has_value(), "no turn cap is fine when a tool can end the run");
@@ -227,7 +230,7 @@ void an_unset_turn_cap_requires_a_terminating_tool() {
 
   const auto without = load_config(write_variant(
       "no_cap_no_exit",
-      "{\"model\":\"m\",\"system_prompt_file\":\"" + prompt + "\",\"python\":\"" +
+      "{\"models\":[\"m\"],\"system_prompt_file\":\"" + prompt + "\",\"python\":\"" +
           PYTHON_PATH +
           "\",\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},\"tools\":[" +
           script_tool("a", "echo_tool.py") + "]}"));
@@ -270,7 +273,7 @@ void executables_resolve_by_name_only() {
           base_config("{\"name\":\"a\",\"description\":\"d\",\"exec\":[\"ls\"]}"),
           "a real program on PATH still has to be declared");
   rejects("missing_executable",
-          std::string("{\"model\":\"m\",\"system_prompt_file\":\"") + prompt +
+          std::string("{\"models\":[\"m\"],\"system_prompt_file\":\"") + prompt +
               "\",\"executables\":{\"python\":\"/nonexistent/python\"},\"max_turns\":5,"
               "\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},\"tools\":[" +
               script_tool("a", "echo_tool.py") + "]}",
@@ -278,7 +281,7 @@ void executables_resolve_by_name_only() {
   // Exists and is executable, but will not do what it is asked: this is the case
   // exists-and-executable cannot catch on its own.
   rejects("failing_check",
-          std::string("{\"model\":\"m\",\"system_prompt_file\":\"") + prompt +
+          std::string("{\"models\":[\"m\"],\"system_prompt_file\":\"") + prompt +
               "\",\"executables\":{\"python\":{\"path\":\"/bin/false\","
               "\"check\":[\"-c\",\"pass\"]}},"
               "\"max_turns\":5,\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},"
@@ -288,7 +291,7 @@ void executables_resolve_by_name_only() {
   // Without a check, exists-and-executable is the whole bar.
   const auto no_check = load_config(write_variant(
       "no_check",
-      std::string("{\"model\":\"m\",\"system_prompt_file\":\"") + prompt +
+      std::string("{\"models\":[\"m\"],\"system_prompt_file\":\"") + prompt +
           "\",\"executables\":{\"anything\":\"/bin/false\"},\"max_turns\":5,"
           "\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},"
           "\"tools\":[{\"name\":\"a\",\"description\":\"d\",\"exec\":[\"anything\"]}]}"));
@@ -296,7 +299,7 @@ void executables_resolve_by_name_only() {
 
   // The old surface is gone, and unknown-field rejection makes that loud.
   rejects("old_python_field",
-          std::string("{\"model\":\"m\",\"system_prompt_file\":\"") + prompt +
+          std::string("{\"models\":[\"m\"],\"system_prompt_file\":\"") + prompt +
               "\",\"python\":\"" + PYTHON_PATH +
               "\",\"max_turns\":5,\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},"
               "\"tools\":[{\"name\":\"a\",\"description\":\"d\",\"ends_loop\":true}]}",
@@ -323,9 +326,65 @@ void path_arguments_must_exist() {
   check::expect(with_flag.has_value(), "arguments without a slash are left alone");
 }
 
+// Values come from the config when it declares them, otherwise from the harness's
+// own environment. A secret therefore never has to appear in a file.
+void the_environment_resolves_from_config_then_process() {
+  const auto config = load_config(std::filesystem::path(REPO_ROOT) / "EXAMPLE_SPEC.json");
+  if (!config) {
+    check::expect(false, "example spec: " + config.error().message);
+    return;
+  }
+
+  check::expect_eq(*config->environment_value("CLIENT_ID"), std::string("2345678-0"),
+                   "a config value is used");
+  check::expect(config->environment_value("TENANT_DSN").has_value(),
+                "a variable absent from the config falls back to the process");
+  check::expect(!config->environment_value("NOT_SET_ANYWHERE").has_value(),
+                "and one set in neither place resolves to nothing");
+
+  // The config wins, so what the file says is what the tool gets.
+  ::setenv("CLIENT_ID", "from-the-process", 1);
+  check::expect_eq(*config->environment_value("CLIENT_ID"), std::string("2345678-0"),
+                   "an explicit config value beats an ambient one");
+  ::unsetenv("CLIENT_ID");
+}
+
+void environment_declarations_are_checked() {
+  const auto rejects = [](const std::string& name, const std::string& body,
+                          const std::string& because) {
+    const auto config = load_config(write_variant(name, body));
+    check::expect(!config.has_value(), because);
+  };
+
+  // Absent means the tool silently gets nothing and finds out at turn one.
+  rejects("undeclared_env",
+          base_config("{\"name\":\"a\",\"description\":\"d\",\"exec\":[\"python\",\"-c\","
+                      "\"pass\"],\"env\":[\"DEFINITELY_NOT_SET_ANYWHERE\"]}"),
+          "a tool declaring a variable that resolves nowhere is rejected");
+  rejects("bad_env_name",
+          base_config(script_tool("a", "echo_tool.py"), ",\"env\":{\"BAD NAME\":\"x\"}"),
+          "an environment name that would corrupt the envp array is rejected");
+  rejects("non_string_env",
+          base_config(script_tool("a", "echo_tool.py"), ",\"env\":{\"COUNT\":3}"),
+          "an environment value must be a string");
+
+  // The escape hatch for a genuinely optional variable is a default.
+  const auto with_default = load_config(write_variant(
+      "env_default",
+      base_config("{\"name\":\"a\",\"description\":\"d\",\"exec\":[\"python\",\"-c\","
+                  "\"pass\"],\"env\":[\"OPTIONAL_THING\"]}",
+                  ",\"env\":{\"OPTIONAL_THING\":\"\"}")));
+  check::expect(with_default.has_value(), "declaring a default makes an optional variable fine");
+}
+
 }  // namespace
 
 int main() {
+  // A config may only declare environment variables that actually resolve, so
+  // these stand in for what a scheduler would set before spawning the harness.
+  ::setenv("HARNESS_TEST_ALLOWED", "visible", 1);
+  ::setenv("TENANT_DSN", "postgresql://example/read-only", 1);
+
   the_fixture_config_loads();
   the_shipped_example_spec_is_valid();
   unknown_fields_are_rejected();
@@ -334,6 +393,8 @@ int main() {
   an_inert_tool_is_rejected();
   executables_resolve_by_name_only();
   path_arguments_must_exist();
+  the_environment_resolves_from_config_then_process();
+  environment_declarations_are_checked();
   a_broken_config_never_starts();
   a_broken_interpreter_never_starts();
   return check::report("config");

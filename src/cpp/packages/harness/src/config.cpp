@@ -74,6 +74,16 @@ bool is_object_schema(const nlohmann::json& schema) {
 
 const std::set<std::string> kEffortLevels{"low", "medium", "high", "xhigh", "max"};
 
+// An '=' or a NUL in a name would corrupt the envp array rather than fail, so the
+// shape is checked rather than trusted.
+bool is_valid_environment_name(std::string_view name) {
+  if (name.empty()) return false;
+  if (std::isdigit(static_cast<unsigned char>(name.front())) != 0) return false;
+  return std::all_of(name.begin(), name.end(), [](unsigned char c) {
+    return std::isalnum(c) != 0 || c == '_';
+  });
+}
+
 std::expected<std::map<std::string, Executable>, std::string> parse_executables(
     const nlohmann::json& document, const std::filesystem::path& base_dir) {
   std::map<std::string, Executable> executables;
@@ -230,6 +240,14 @@ const ToolSpec* Config::find_tool(std::string_view name) const {
   return found == tools.end() ? nullptr : &*found;
 }
 
+std::optional<std::string> Config::environment_value(const std::string& name) const {
+  const auto declared = env.find(name);
+  if (declared != env.end()) return declared->second;
+  const char* inherited = ::getenv(name.c_str());
+  if (inherited != nullptr) return std::string(inherited);
+  return std::nullopt;
+}
+
 std::string Config::resolve_program(const std::string& program) const {
   if (program.find('/') != std::string::npos) return program;
   const auto found = executables.find(program);
@@ -254,17 +272,25 @@ std::expected<Config, ConfigError> load_config(const std::filesystem::path& path
   if (!document.is_object()) return fail("config must be a JSON object");
 
   static const std::set<std::string> kTopLevel{
-      "model", "fallback_model", "effort", "betas", "system_prompt_file",
-      "system_prompt_append", "executables", "cwd", "budget", "max_turns",
+      "models", "effort", "betas", "system_prompt_file",
+      "system_prompt_append", "executables", "env", "cwd", "budget", "max_turns",
       "transcript_path", "tools"};
   if (const auto problem = unknown_key(document, kTopLevel, "config")) return fail(*problem);
 
   Config config;
   config.base_dir = std::filesystem::absolute(path).parent_path();
 
-  config.model = document.value("model", "");
-  if (config.model.empty()) return fail("model is required");
-  config.fallback_model = document.value("fallback_model", "");
+  if (!document.contains("models") || !document["models"].is_array()) {
+    return fail("models must be an array, most preferred first");
+  }
+  config.models = document["models"].get<std::vector<std::string>>();
+  if (config.models.empty()) return fail("models needs at least one entry");
+  std::set<std::string> seen_models;
+  for (const std::string& model : config.models) {
+    if (model.empty()) return fail("models contains an empty entry");
+    // Falling back to the model that just failed is not a fallback.
+    if (!seen_models.insert(model).second) return fail("models repeats '" + model + "'");
+  }
 
   config.effort = document.value("effort", "");
   if (!config.effort.empty() && kEffortLevels.count(config.effort) == 0) {
@@ -286,6 +312,17 @@ std::expected<Config, ConfigError> load_config(const std::filesystem::path& path
   if (document.contains("system_prompt_append") && !document["system_prompt_append"].is_null()) {
     const std::string append = document["system_prompt_append"].get<std::string>();
     if (!append.empty()) config.system_prompt += "\n\n" + append;
+  }
+
+  if (document.contains("env")) {
+    if (!document["env"].is_object()) return fail("env must be an object of name to value");
+    for (const auto& [name, value] : document["env"].items()) {
+      if (!is_valid_environment_name(name)) {
+        return fail("env name must be [A-Za-z_][A-Za-z0-9_]*: '" + name + "'");
+      }
+      if (!value.is_string()) return fail("env value for '" + name + "' must be a string");
+      config.env.emplace(name, value.get<std::string>());
+    }
   }
 
   if (document.contains("cwd")) config.cwd = resolve(config.base_dir, document["cwd"]);
@@ -324,6 +361,19 @@ std::expected<Config, ConfigError> load_config(const std::filesystem::path& path
     auto tool = parse_tool(entry, config.base_dir);
     if (!tool) return fail(tool.error());
     if (const auto problem = validate_tool(*tool, config.executables)) return fail(*problem);
+    for (const std::string& name : tool->env) {
+      if (!is_valid_environment_name(name)) {
+        return fail("tool '" + tool->name + "' env name must be [A-Za-z_][A-Za-z0-9_]*: '" +
+                    name + "'");
+      }
+      // Otherwise the variable is simply absent in the child, and the tool
+      // discovers that at turn one instead of here.
+      if (!config.environment_value(name)) {
+        return fail("tool '" + tool->name + "' declares env '" + name +
+                    "' but it is set neither in the config's env nor in this process; "
+                    "add it to env with a default if it is optional");
+      }
+    }
     if (!seen.insert(tool->name).second) return fail("duplicate tool name: " + tool->name);
     config.tools.push_back(std::move(*tool));
   }

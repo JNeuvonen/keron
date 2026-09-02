@@ -46,7 +46,7 @@ will drift; re-read before treating this as current.
 | Taken | Reason |
 |---|---|
 | `max_budget_usd` | Dollars is the unit that actually matters. We kept tokens as well. |
-| `fallback_model` | Cheap, real reliability. |
+| `fallback_model` | Cheap, real reliability. Kept as an ordered `models` array rather than a primary plus one fallback: the order is then the whole story, and it does not stop at one. |
 | `effort` | The first quality-for-cost lever after caching. |
 | `betas` | Compaction is not optional for long runs, and it is beta-gated. |
 | `system_prompt` append | Lets many runs share one prompt file. |

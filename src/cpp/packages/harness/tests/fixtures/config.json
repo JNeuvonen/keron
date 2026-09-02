@@ -1,5 +1,7 @@
 {
-  "model": "test-model",
+  "models": [
+    "test-model"
+  ],
   "system_prompt_file": "system_prompt.md",
   "executables": {
     "python": {

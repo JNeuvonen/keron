@@ -42,11 +42,12 @@ std::vector<std::string> build_argv(const Config& config, const ToolSpec& tool) 
 // Only the variables the tool declared. Everything else, including credentials
 // meant for a different tool, is absent from the child rather than merely
 // unused by it.
-std::vector<std::string> build_environment(const ToolSpec& tool) {
+std::vector<std::string> build_environment(const Config& config, const ToolSpec& tool) {
   std::vector<std::string> environment;
   for (const std::string& name : tool.env) {
-    const char* value = ::getenv(name.c_str());
-    if (value != nullptr) environment.push_back(name + "=" + value);
+    if (const auto value = config.environment_value(name)) {
+      environment.push_back(name + "=" + *value);
+    }
   }
   return environment;
 }
@@ -96,7 +97,7 @@ ToolInvocation ToolRunner::run(const ToolSpec& tool, std::string_view input_json
     err.close_read(); err.close_write();
 
     std::vector<std::string> argv_storage = build_argv(config_, tool);
-    std::vector<std::string> env_storage = build_environment(tool);
+    std::vector<std::string> env_storage = build_environment(config_, tool);
     std::vector<char*> argv = to_raw(argv_storage);
     std::vector<char*> envp = to_raw(env_storage);
     ::execve(argv_storage.front().c_str(), argv.data(), envp.data());

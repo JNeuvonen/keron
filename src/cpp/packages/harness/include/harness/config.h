@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <map>
+#include <optional>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
@@ -73,8 +74,10 @@ struct Budget {
 };
 
 struct Config {
-  std::string model;
-  std::string fallback_model;  // used when the primary is unavailable
+  // Tried in order. The first is the model a run uses; the rest are what it falls
+  // back to when one is unavailable. An ordered list says that more plainly than
+  // a model plus a fallback_model, and does not stop at one fallback.
+  std::vector<std::string> models;
 
   // low | medium | high | xhigh | max. Empty leaves the API default.
   std::string effort;
@@ -88,6 +91,15 @@ struct Config {
   // error worth surfacing.
   std::map<std::string, Executable> executables;
 
+  // Values handed to tools that ask for them. This is for run parameters — a
+  // client id, a period — not for secrets: a config file gets logged, committed
+  // and diffed. A secret reaches a tool by being set in the harness's own
+  // environment and named in that tool's `env`, so it never appears in a file.
+  //
+  // A tool still has to list a name in its own `env` to receive it. The per-tool
+  // list stays the single place that answers what a tool can see.
+  std::map<std::string, std::string> env;
+
   std::filesystem::path cwd;              // working directory for tool processes
   std::filesystem::path transcript_path;  // where the run is written, if anywhere
 
@@ -97,8 +109,17 @@ struct Config {
   std::filesystem::path base_dir;  // relative paths resolve against the config file
 
   const ToolSpec* find_tool(std::string_view name) const;
+  const std::string& primary_model() const {
+    static const std::string kNone;
+    return models.empty() ? kNone : models.front();
+  }
+
   // Whether any declared tool can end the run.
   bool has_terminating_tool() const;
+
+  // The value a tool would receive for `name`: the config's value if it declares
+  // one, otherwise the harness's own environment. Nullopt when neither has it.
+  std::optional<std::string> environment_value(const std::string& name) const;
 
   // Absolute path for a tool's argv[0], or empty if it names nothing declared.
   // Validation guarantees this never comes back empty at run time.

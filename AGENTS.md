@@ -55,7 +55,7 @@ what the loader accepts.
 
 ```json
 {
-  "model": "claude-sonnet-5",
+  "models": ["claude-opus-5", "claude-sonnet-5"],
   "system_prompt_file": "prompts/close.md",
   "executables": { "python": "/opt/venv/bin/python" },
   "max_turns": 40,

@@ -8,8 +8,12 @@ different agent.
 the test suite, so it cannot drift from what the loader actually accepts.
 
 ```bash
-harness --config EXAMPLE_SPEC.json     # validate and print the resolved plan
+TENANT_DSN=postgresql://... harness --config EXAMPLE_SPEC.json
 ```
+
+The example declares `TENANT_DSN`, so validating it requires that variable to be
+present. That is deliberate: a config is validated *as it would run here*, and a
+tool whose credential is missing would otherwise discover it at turn one.
 
 ## Validation happens before the run, not during it
 
@@ -28,13 +32,13 @@ Relative paths resolve against the directory holding the config file.
 
 | Field | Type | Required | Status | Notes |
 |---|---|---|---|---|
-| `model` | string | yes | live | Exact model id. |
-| `fallback_model` | string | no | parsed | Used when the primary is unavailable. |
+| `models` | string[] | yes | live | Tried in order; the first is preferred, the rest are fallbacks. No repeats. |
 | `effort` | enum | no | parsed | `low` `medium` `high` `xhigh` `max`. Empty leaves the API default. |
 | `betas` | string[] | no | parsed | Beta headers, e.g. `compact-2026-01-12` for compaction. |
 | `system_prompt_file` | path | yes | live | Read at load; must be non-empty. |
 | `system_prompt_append` | string \| null | no | live | Appended to the prompt. Lets many runs share one file. |
 | `executables` | object | when a tool runs something | live | Named programs. See below. |
+| `env` | object | no | live | Values handed to tools that ask for them. See below. |
 | `cwd` | path | no | live | Working directory for tool processes. Defaults to the config's directory. |
 | `budget.tokens` | int | yes | live | Checked before the call that would spend them. |
 | `budget.usd` | number | no | parsed | The unit that actually matters; needs a price table to enforce. |
@@ -79,6 +83,30 @@ a path; write `./foo.py`.
 "exec": ["node", "./render.js"]
 "exec": ["/usr/bin/rg", "--json"]
 ```
+
+### `env`
+
+```json
+"env": { "CLIENT_ID": "2345678-0", "PERIOD": "2026-09" }
+```
+
+Values a tool receives **if it names them in its own `env`**. The per-tool list
+stays the single place that answers what a tool can see; this only says where a
+value comes from.
+
+Resolution is config first, then the harness's own environment. So a run
+parameter lives in the config, and **a secret never has to appear in a file** —
+the scheduler sets it in the harness's environment and the tool names it:
+
+```json
+"env": { "CLIENT_ID": "2345678-0" },
+"tools": [{ "name": "postgres_query", "env": ["TENANT_DSN", "CLIENT_ID"], ... }]
+```
+
+A tool may only declare a variable that resolves somewhere; otherwise it would be
+silently absent in the child. For a genuinely optional variable, declare a
+default in `env`. Names must be `[A-Za-z_][A-Za-z0-9_]*` — an `=` would corrupt
+the child's environment rather than fail.
 
 ### `tools[]`
 

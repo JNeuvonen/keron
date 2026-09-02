@@ -34,9 +34,11 @@ int main(int argc, char** argv) {
     }
   }
 
-  std::cout << "model         " << config->model
-            << (config->fallback_model.empty() ? "" : "  fallback " + config->fallback_model)
-            << (config->effort.empty() ? "" : "  effort " + config->effort) << '\n'
+  std::cout << "models        ";
+  for (std::size_t index = 0; index < config->models.size(); ++index) {
+    std::cout << (index == 0 ? "" : " then ") << config->models[index];
+  }
+  std::cout << (config->effort.empty() ? "" : "  effort " + config->effort) << '\n'
             << "prompt        " << config->system_prompt_file.string() << " ("
             << config->system_prompt.size() << " bytes)\n"
             << "budget        " << config->budget.tokens << " tokens, "

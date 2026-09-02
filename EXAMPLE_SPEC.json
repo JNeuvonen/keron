@@ -1,6 +1,8 @@
 {
-  "model": "claude-opus-5",
-  "fallback_model": "claude-sonnet-5",
+  "models": [
+    "claude-opus-5",
+    "claude-sonnet-5"
+  ],
   "effort": "high",
   "betas": [
     "compact-2026-01-12"
@@ -42,7 +44,9 @@
       },
       "strict": true,
       "env": [
-        "TENANT_DSN"
+        "TENANT_DSN",
+        "CLIENT_ID",
+        "PERIOD"
       ],
       "timeout_ms": 30000,
       "max_output_bytes": 1000000,
@@ -86,5 +90,9 @@
       },
       "ends_loop": true
     }
-  ]
+  ],
+  "env": {
+    "CLIENT_ID": "2345678-0",
+    "PERIOD": "2026-09"
+  }
 }
