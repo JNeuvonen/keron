@@ -77,7 +77,6 @@ struct Compaction {
 struct ContextProvider {
   std::vector<std::string> exec;
   std::vector<std::string> env;
-  int timeout_ms = 30000;
   std::size_t max_output_bytes = 256 * 1024;
 
   bool is_set() const { return !exec.empty(); }
@@ -117,7 +116,6 @@ struct ToolSpec {
   // without reaching the others.
   std::vector<std::string> env;
 
-  int timeout_ms = 30000;
   std::size_t max_output_bytes = 1024 * 1024;
 
   // With additionalProperties:false and a required list, the API guarantees the

@@ -64,7 +64,7 @@ void the_fixture_config_loads() {
     check::expect_eq(config->primary_model()->wire_model_id, std::string("test-model"),
                      "the wire id is what goes on the wire");
   }
-  check::expect_eq(config->tools.size(), std::size_t{9}, "all tools parsed");
+  check::expect_eq(config->tools.size(), std::size_t{8}, "all tools parsed");
   check::expect(!config->role_prompt.empty(), "the role prompt was read, not just located");
   check::expect_eq(config->agent_role, std::string("test"), "named as a role");
 
@@ -222,6 +222,12 @@ void unknown_fields_are_rejected() {
   rejects("append_is_gone",
           base_config(script_tool("a", "echo_tool.py"), ",\"system_prompt_append\":\"more\""),
           "a config still declaring system_prompt_append is rejected");
+
+  // There is no deadline any more: a tool that needs one sets it on its own call.
+  rejects("timeout_is_gone",
+          base_config("{\"name\":\"a\",\"description\":\"d\",\"exec\":[\"python\",\"-c\","
+                      "\"pass\"],\"timeout_ms\":5000}"),
+          "a config still declaring timeout_ms is rejected, not quietly ignored");
 
   // Tools work in the home, so there is no field for it either.
   rejects("cwd_is_gone",

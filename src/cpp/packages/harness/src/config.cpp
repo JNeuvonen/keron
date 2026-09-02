@@ -189,7 +189,7 @@ std::expected<ToolSpec, std::string> parse_tool(const nlohmann::json& entry,
 
   static const std::set<std::string> kToolKeys{
       "name", "description", "input_schema", "strict", "ends_loop",
-      "exec", "env", "timeout_ms", "max_output_bytes"};
+      "exec", "env", "max_output_bytes"};
   if (const auto problem = unknown_key(entry, kToolKeys, "tool")) return std::unexpected(*problem);
 
   ToolSpec tool;
@@ -206,7 +206,6 @@ std::expected<ToolSpec, std::string> parse_tool(const nlohmann::json& entry,
     tool.ends_loop = entry.value("ends_loop", false);
     if (entry.contains("exec")) tool.exec = entry["exec"].get<std::vector<std::string>>();
     if (entry.contains("env")) tool.env = entry["env"].get<std::vector<std::string>>();
-    tool.timeout_ms = entry.value("timeout_ms", 30000);
     tool.max_output_bytes = entry.value("max_output_bytes", std::size_t{1024 * 1024});
   } catch (const nlohmann::json::exception& error) {
     return std::unexpected(std::string("tool '") + tool.name + "': " + error.what());
@@ -283,7 +282,6 @@ std::optional<std::string> validate_tool(const ToolSpec& tool,
     return where + " has neither script nor exec, so it must set ends_loop";
   }
 
-  if (tool.timeout_ms <= 0) return where + " needs a positive timeout_ms";
   if (tool.max_output_bytes == 0) return where + " needs a positive max_output_bytes";
 
   if (tool.exec.empty()) return std::nullopt;
@@ -522,16 +520,14 @@ std::expected<Config, ConfigError> load_config(const std::filesystem::path& path
   if (document.contains("context")) {
     const auto& entry = document["context"];
     if (!entry.is_object()) return fail("context must be an object");
-    static const std::set<std::string> kKeys{"exec", "env", "timeout_ms", "max_output_bytes"};
+    static const std::set<std::string> kKeys{"exec", "env", "max_output_bytes"};
     if (const auto problem = unknown_key(entry, kKeys, "context")) return fail(*problem);
 
     if (!entry.contains("exec")) return fail("context needs an exec");
     config.context.exec = entry["exec"].get<std::vector<std::string>>();
     if (config.context.exec.empty()) return fail("context exec is empty");
     if (entry.contains("env")) config.context.env = entry["env"].get<std::vector<std::string>>();
-    config.context.timeout_ms = entry.value("timeout_ms", 30000);
     config.context.max_output_bytes = entry.value("max_output_bytes", std::size_t{256 * 1024});
-    if (config.context.timeout_ms <= 0) return fail("context needs a positive timeout_ms");
 
     for (std::string& argument : config.context.exec) {
       if (argument.find('/') != std::string::npos) {

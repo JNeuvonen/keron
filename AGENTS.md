@@ -22,8 +22,8 @@ child's stdin and reads a JSON result from its stdout.
 - **Each tool declares the environment variables it receives.** Everything else,
   including a credential meant for a different tool, is absent from the child
   rather than merely unused by it.
-- **Timeouts kill the process group,** so a tool that shells out cannot leave
-  orphans holding connections.
+- **There is no deadline.** A tool that needs one sets it on its own call, where
+  the thing being waited on is.
 - **A tool with neither `script` nor `exec` is a signal tool.** The loop records
   the call and stops without executing anything. That is how a consumer expresses
   `work_complete` or `needs_human` without the harness knowing what those mean.
@@ -66,7 +66,7 @@ what the loader accepts.
     { "name": "postgres_query", "description": "Read-only SQL.",
       "input_schema": { "type": "object" },
       "exec": ["python", "tools/postgres_query.py"],
-      "env": ["TENANT_DSN"], "timeout_ms": 30000, "max_output_bytes": 1000000 },
+      "env": ["TENANT_DSN"], "max_output_bytes": 1000000 },
     { "name": "work_complete", "description": "Signal that the work is finished.",
       "ends_loop": true }
   ]

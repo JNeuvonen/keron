@@ -80,15 +80,15 @@ ToolInvocation failure(std::string message, int exit_code = 0) {
 }  // namespace
 
 ToolInvocation ToolRunner::run(const ToolSpec& tool, std::string_view input_json) const {
-  return execute(tool.exec, tool.env, tool.timeout_ms, tool.max_output_bytes, input_json);
+  return execute(tool.exec, tool.env, tool.max_output_bytes, input_json);
 }
 
 ToolInvocation ToolRunner::run(const ContextProvider& provider) const {
-  return execute(provider.exec, provider.env, provider.timeout_ms, provider.max_output_bytes, "{}");
+  return execute(provider.exec, provider.env, provider.max_output_bytes, "{}");
 }
 
 ToolInvocation ToolRunner::execute(const std::vector<std::string>& exec,
-                                   const std::vector<std::string>& env, int timeout_ms,
+                                   const std::vector<std::string>& env,
                                    std::size_t max_output_bytes,
                                    std::string_view input_json) const {
   const auto started = std::chrono::steady_clock::now();
@@ -102,9 +102,6 @@ ToolInvocation ToolRunner::execute(const std::vector<std::string>& exec,
   if (pid < 0) return failure("could not fork tool process");
 
   if (pid == 0) {
-    // Its own process group, so a tool that shells out cannot leave orphans
-    // holding connections when we time out.
-    ::setpgid(0, 0);
     // Tools work inside the home, so anything one writes relatively lands in this
     // installation's directory rather than wherever the harness was started.
     if (::chdir(config_.home.c_str()) != 0) ::_exit(126);
@@ -138,18 +135,8 @@ ToolInvocation ToolRunner::execute(const std::vector<std::string>& exec,
   std::string stderr_text;
   std::size_t written = 0;
   bool truncated = false;
-  bool timed_out = false;
 
   while (in.write_end >= 0 || out.read_end >= 0 || err.read_end >= 0) {
-    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
-                             std::chrono::steady_clock::now() - started)
-                             .count();
-    const int remaining = timeout_ms - static_cast<int>(elapsed);
-    if (remaining <= 0) {
-      timed_out = true;
-      break;
-    }
-
     // One poll over all three, so a tool writing a lot of output while we are
     // still writing its input cannot deadlock against us.
     struct pollfd fds[3];
@@ -159,13 +146,11 @@ ToolInvocation ToolRunner::execute(const std::vector<std::string>& exec,
     if (out.read_end >= 0) { fds[count] = {out.read_end, POLLIN, 0}; out_index = count++; }
     if (err.read_end >= 0) { fds[count] = {err.read_end, POLLIN, 0}; err_index = count++; }
 
-    const int ready = ::poll(fds, static_cast<nfds_t>(count), remaining);
+    // No deadline: the harness waits for the answer. A tool that needs a limit
+    // sets it on its own call, where the thing being waited on actually is.
+    const int ready = ::poll(fds, static_cast<nfds_t>(count), -1);
     if (ready < 0) {
       if (errno == EINTR) continue;
-      break;
-    }
-    if (ready == 0) {
-      timed_out = true;
       break;
     }
 
@@ -201,7 +186,6 @@ ToolInvocation ToolRunner::execute(const std::vector<std::string>& exec,
     drain(err_index, err, stderr_text, false);
   }
 
-  if (timed_out) ::killpg(pid, SIGKILL);
   in.close_write();
 
   int status = 0;
@@ -211,17 +195,11 @@ ToolInvocation ToolRunner::execute(const std::vector<std::string>& exec,
   ToolInvocation result;
   result.stderr_log = std::move(stderr_text);
   result.truncated = truncated;
-  result.timed_out = timed_out;
   result.exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
   result.duration_ms = static_cast<int>(
       std::chrono::duration_cast<std::chrono::milliseconds>(
           std::chrono::steady_clock::now() - started).count());
 
-  if (timed_out) {
-    result.ok = false;
-    result.output = "tool timed out after " + std::to_string(timeout_ms) + "ms";
-    return result;
-  }
   if (truncated) {
     result.ok = false;
     result.output = "tool output exceeded " + std::to_string(max_output_bytes) + " bytes";

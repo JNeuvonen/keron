@@ -72,18 +72,6 @@
       ]
     },
     {
-      "name": "slow",
-      "description": "fixture tool slow",
-      "input_schema": {
-        "type": "object"
-      },
-      "timeout_ms": 400,
-      "exec": [
-        "python",
-        "./slow_tool.py"
-      ]
-    },
-    {
       "name": "big",
       "description": "fixture tool big",
       "input_schema": {

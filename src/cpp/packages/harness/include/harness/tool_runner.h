@@ -17,7 +17,6 @@ struct ToolInvocation {
   std::string output;
   std::string stderr_log;
   int exit_code = 0;
-  bool timed_out = false;
   bool truncated = false;
   int duration_ms = 0;
 };
@@ -43,8 +42,8 @@ class ToolRunner {
 
  private:
   ToolInvocation execute(const std::vector<std::string>& exec,
-                         const std::vector<std::string>& env, int timeout_ms,
-                         std::size_t max_output_bytes, std::string_view input_json) const;
+                         const std::vector<std::string>& env, std::size_t max_output_bytes,
+                         std::string_view input_json) const;
 
   const Config& config_;
 };

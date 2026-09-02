@@ -98,7 +98,6 @@ the contents of one directory.
 "context": {
   "exec": ["python", "context/chart_of_accounts.py"],
   "env": ["CLIENT_ID", "PERIOD"],
-  "timeout_ms": 10000
 }
 ```
 
@@ -264,7 +263,6 @@ the child's environment rather than fail.
 | `ends_loop` | bool | no | Calling this tool stops the run. |
 | `exec` | string[] | unless `ends_loop` | argv. See **Executables** below. |
 | `env` | string[] | no | Names pulled from the harness's own environment, for this tool only. The config's `env` arrives regardless. |
-| `timeout_ms` | int | no | Default 30000. On expiry the process **group** is killed. |
 | `max_output_bytes` | int | no | Default 1 MiB. |
 
 **`ends_loop` is independent of having something to run.** A bare `work_complete`
@@ -284,12 +282,16 @@ JSON arguments on stdin, one JSON value on stdout, exit 0.
   call and shows the raw output. Guessing which line was meant to be the result
   is how a wrong number reaches a ledger.
 - **stderr is a log,** captured and never parsed. Warnings and tracebacks are safe.
+- **There is no deadline.** The harness runs what the config names and waits for
+  the answer. A tool that needs a limit sets it on its own call — a connect
+  timeout on its database client — where the thing being waited on actually is.
 - **A non-zero exit is a failure,** and the tool's stderr is handed to the model
   so it can react rather than retry blindly.
 
 Because the harness only runs what the config names, **safety is the tool's job**.
 The read-only SQL tool is read-only because its DSN says so, not because the
-harness checked.
+harness checked — and by the same rule, a tool that can hang carries its own
+timeout rather than being cut off by a number the harness guessed.
 
 ## Deliberately absent
 

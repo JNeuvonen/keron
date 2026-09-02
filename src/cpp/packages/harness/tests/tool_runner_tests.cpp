@@ -33,7 +33,6 @@ void a_tool_round_trips_json() {
   check::expect(result.output.find("select 1") != std::string::npos,
                 "the input reached the tool and came back");
   check::expect_eq(result.exit_code, 0, "exit code");
-  check::expect(!result.timed_out, "not a timeout");
 }
 
 // stderr is a log, never part of the protocol.
@@ -69,19 +68,6 @@ void a_failing_tool_reports_why() {
   check::expect_eq(result.exit_code, 3, "the exit code survives");
   check::expect(result.output.find("refused the connection") != std::string::npos,
                 "stderr is surfaced to the model so it can react");
-}
-
-void a_hung_tool_is_killed() {
-  const Config config = load();
-  const ToolRunner runner{config};
-  const ToolSpec* slow = config.find_tool("slow");
-  const ToolInvocation result = runner.run(*slow, "{}");
-
-  check::expect(!result.ok, "a tool past its timeout fails");
-  check::expect(result.timed_out, "reported as a timeout");
-  check::expect(result.duration_ms < slow->timeout_ms + 2000,
-                "and is actually killed rather than waited out");
-  check::expect(result.output.find("timed out") != std::string::npos, "with a clear message");
 }
 
 void runaway_output_is_capped() {
@@ -159,7 +145,6 @@ int main() {
   noise_on_stderr_is_harmless();
   a_stray_print_fails_loudly();
   a_failing_tool_reports_why();
-  a_hung_tool_is_killed();
   runaway_output_is_capped();
   config_env_propagates_but_process_env_does_not();
   the_environment_allowlist_bites();
