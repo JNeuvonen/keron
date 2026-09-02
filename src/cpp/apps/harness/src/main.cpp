@@ -26,13 +26,19 @@ int main(int argc, char** argv) {
     return 2;
   }
 
+  if (!config->executables.empty()) {
+    std::cout << "executables\n";
+    for (const auto& [name, executable] : config->executables) {
+      std::cout << "  " << name << "  " << executable.path
+                << (executable.check.empty() ? "" : "  (checked)") << '\n';
+    }
+  }
+
   std::cout << "model         " << config->model
             << (config->fallback_model.empty() ? "" : "  fallback " + config->fallback_model)
             << (config->effort.empty() ? "" : "  effort " + config->effort) << '\n'
             << "prompt        " << config->system_prompt_file.string() << " ("
             << config->system_prompt.size() << " bytes)\n"
-            << "python        " << (config->python.empty() ? "(not needed)" : config->python.string())
-            << '\n'
             << "budget        " << config->budget.tokens << " tokens, "
             << config->budget.wall_clock_seconds << "s, "
             << (config->budget.max_turns > 0 ? std::to_string(config->budget.max_turns) + " turns"
@@ -46,10 +52,11 @@ int main(int argc, char** argv) {
     std::cout << "  " << tool.name << "  ";
     if (tool.has_nothing_to_run()) {
       std::cout << "(no-op)";
-    } else if (!tool.exec.empty()) {
-      std::cout << tool.exec.front();
     } else {
-      std::cout << config->python.string() << ' ' << tool.script;
+      std::cout << config->resolve_program(tool.exec.front());
+      for (std::size_t index = 1; index < tool.exec.size(); ++index) {
+        std::cout << ' ' << tool.exec[index];
+      }
     }
     if (!tool.env.empty()) {
       std::cout << "  env:";

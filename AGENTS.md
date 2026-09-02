@@ -71,9 +71,7 @@ what the loader accepts.
 }
 ```
 
-Relative paths resolve against the config file. `python` is required only when a
-tool uses `script`, and is validated by **running** it — a venv whose interpreter
-is a dangling symlink passes a stat and fails on first use.
+Relative paths resolve against the config file.
 
 `load_config` checks everything it can reach before a run starts: interpreter,
 every script and exec target, tool names, budgets, the prompt file. A run that

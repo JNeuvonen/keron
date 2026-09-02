@@ -32,8 +32,11 @@ struct Pipe {
 };
 
 std::vector<std::string> build_argv(const Config& config, const ToolSpec& tool) {
-  if (!tool.exec.empty()) return tool.exec;
-  return {config.python.string(), tool.script};
+  std::vector<std::string> argv = tool.exec;
+  // Validation guarantees this resolves; an alias that did not would have failed
+  // the config long before a run started.
+  argv.front() = config.resolve_program(argv.front());
+  return argv;
 }
 
 // Only the variables the tool declared. Everything else, including credentials
@@ -81,6 +84,10 @@ ToolInvocation ToolRunner::run(const ToolSpec& tool, std::string_view input_json
     // Its own process group, so a tool that shells out cannot leave orphans
     // holding connections when we time out.
     ::setpgid(0, 0);
+    // Relative paths behave the same at validation time and at run time.
+    if (!config_.cwd.empty()) {
+      if (::chdir(config_.cwd.c_str()) != 0) ::_exit(126);
+    }
     ::dup2(in.read_end, STDIN_FILENO);
     ::dup2(out.write_end, STDOUT_FILENO);
     ::dup2(err.write_end, STDERR_FILENO);

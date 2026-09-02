@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <map>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
@@ -11,6 +12,19 @@
 #include <nlohmann/json.hpp>
 
 namespace Harness {
+
+// A program a tool may run, declared once and referred to by name.
+//
+// There is deliberately no PATH lookup anywhere: PATH is how a tool silently
+// runs a different interpreter than the one you tested against.
+struct Executable {
+  std::string path;
+
+  // Optional arguments to run at load, requiring exit 0. Exists-and-executable
+  // already catches a dangling venv symlink; this catches the interpreter that
+  // stats fine and still will not start.
+  std::vector<std::string> check;
+};
 
 // One tool the model may call.
 //
@@ -23,8 +37,10 @@ struct ToolSpec {
   std::string description;
   nlohmann::json input_schema;
 
-  std::string script;             // run with Config::python, relative to the config
-  std::vector<std::string> exec;  // arbitrary argv, for tools that are not Python
+  // argv. The first element is either an absolute path or a name declared in
+  // Config::executables. Any element containing a '/' is a path: resolved
+  // against the config file's directory and required to exist.
+  std::vector<std::string> exec;
 
   // Allowlist. A tool receives these variables from the harness environment and
   // nothing else, so a credential meant for one tool cannot be read by another.
@@ -41,7 +57,7 @@ struct ToolSpec {
   // Calling this tool stops the run. The consumer decides what it means.
   bool ends_loop = false;
 
-  bool has_nothing_to_run() const { return script.empty() && exec.empty(); }
+  bool has_nothing_to_run() const { return exec.empty(); }
 };
 
 struct Budget {
@@ -67,9 +83,10 @@ struct Config {
   std::filesystem::path system_prompt_file;
   std::string system_prompt;  // resolved contents, with any append applied
 
-  // Checked once at load, so a broken interpreter fails before any tokens are
-  // spent rather than on the first tool call forty turns in.
-  std::filesystem::path python;
+  // Every program any tool may run. All of them are validated at load, whether
+  // referenced or not: a stale entry pointing at a missing binary is a config
+  // error worth surfacing.
+  std::map<std::string, Executable> executables;
 
   std::filesystem::path cwd;              // working directory for tool processes
   std::filesystem::path transcript_path;  // where the run is written, if anywhere
@@ -88,6 +105,10 @@ struct Config {
 
   // Whether any tool this run may call can end it.
   bool has_terminating_tool() const;
+
+  // Absolute path for a tool's argv[0], or empty if it names nothing declared.
+  // Validation guarantees this never comes back empty at run time.
+  std::string resolve_program(const std::string& program) const;
 };
 
 // Malformed JSON, a missing field and a broken interpreter are the same thing to

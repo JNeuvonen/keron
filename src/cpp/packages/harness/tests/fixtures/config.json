@@ -1,7 +1,15 @@
 {
   "model": "test-model",
   "system_prompt_file": "system_prompt.md",
-  "python": "/usr/bin/python3",
+  "executables": {
+    "python": {
+      "path": "/usr/bin/python3",
+      "check": [
+        "-c",
+        "pass"
+      ]
+    }
+  },
   "max_turns": 10,
   "budget": {
     "tokens": 100000,
@@ -14,7 +22,10 @@
       "input_schema": {
         "type": "object"
       },
-      "script": "echo_tool.py"
+      "exec": [
+        "python",
+        "./echo_tool.py"
+      ]
     },
     {
       "name": "noisy",
@@ -22,7 +33,10 @@
       "input_schema": {
         "type": "object"
       },
-      "script": "noisy_tool.py"
+      "exec": [
+        "python",
+        "./noisy_tool.py"
+      ]
     },
     {
       "name": "stderr_noise",
@@ -30,7 +44,10 @@
       "input_schema": {
         "type": "object"
       },
-      "script": "stderr_tool.py"
+      "exec": [
+        "python",
+        "./stderr_tool.py"
+      ]
     },
     {
       "name": "failing",
@@ -38,7 +55,10 @@
       "input_schema": {
         "type": "object"
       },
-      "script": "fail_tool.py"
+      "exec": [
+        "python",
+        "./fail_tool.py"
+      ]
     },
     {
       "name": "slow",
@@ -46,8 +66,11 @@
       "input_schema": {
         "type": "object"
       },
-      "script": "slow_tool.py",
-      "timeout_ms": 400
+      "timeout_ms": 400,
+      "exec": [
+        "python",
+        "./slow_tool.py"
+      ]
     },
     {
       "name": "big",
@@ -55,8 +78,11 @@
       "input_schema": {
         "type": "object"
       },
-      "script": "big_tool.py",
-      "max_output_bytes": 1000
+      "max_output_bytes": 1000,
+      "exec": [
+        "python",
+        "./big_tool.py"
+      ]
     },
     {
       "name": "env_probe",
@@ -64,9 +90,12 @@
       "input_schema": {
         "type": "object"
       },
-      "script": "env_tool.py",
       "env": [
         "HARNESS_TEST_ALLOWED"
+      ],
+      "exec": [
+        "python",
+        "./env_tool.py"
       ]
     },
     {

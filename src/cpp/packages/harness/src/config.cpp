@@ -28,16 +28,20 @@ bool is_executable(const std::filesystem::path& path) {
   return ::access(path.c_str(), X_OK) == 0;
 }
 
-// Existence is not enough: a venv whose interpreter is a dangling symlink, or
-// built against a missing libpython, passes a stat and fails on first use.
-bool interpreter_runs(const std::filesystem::path& python) {
+// Existence is not enough: an interpreter built against a missing shared library
+// passes a stat and fails on first use.
+bool program_runs(const std::string& path, const std::vector<std::string>& args) {
   const pid_t pid = ::fork();
   if (pid < 0) return false;
   if (pid == 0) {
     ::close(STDOUT_FILENO);
     ::close(STDERR_FILENO);
-    const char* argv[] = {python.c_str(), "-c", "pass", nullptr};
-    ::execv(python.c_str(), const_cast<char* const*>(argv));
+    std::vector<std::string> storage{path};
+    storage.insert(storage.end(), args.begin(), args.end());
+    std::vector<char*> argv;
+    for (std::string& value : storage) argv.push_back(value.data());
+    argv.push_back(nullptr);
+    ::execv(path.c_str(), argv.data());
     ::_exit(127);
   }
   int status = 0;
@@ -70,6 +74,49 @@ bool is_object_schema(const nlohmann::json& schema) {
 
 const std::set<std::string> kEffortLevels{"low", "medium", "high", "xhigh", "max"};
 
+std::expected<std::map<std::string, Executable>, std::string> parse_executables(
+    const nlohmann::json& document, const std::filesystem::path& base_dir) {
+  std::map<std::string, Executable> executables;
+  if (!document.contains("executables")) return executables;
+  if (!document["executables"].is_object()) {
+    return std::unexpected(std::string("executables must be an object"));
+  }
+
+  for (const auto& [name, value] : document["executables"].items()) {
+    Executable executable;
+    if (value.is_string()) {
+      executable.path = value.get<std::string>();
+    } else if (value.is_object()) {
+      static const std::set<std::string> kKeys{"path", "check"};
+      if (const auto problem = unknown_key(value, kKeys, "executable '" + name + "'")) {
+        return std::unexpected(*problem);
+      }
+      executable.path = value.value("path", "");
+      if (value.contains("check")) {
+        executable.check = value["check"].get<std::vector<std::string>>();
+      }
+    } else {
+      return std::unexpected("executable '" + name + "' must be a string or an object");
+    }
+    if (executable.path.empty()) return std::unexpected("executable '" + name + "' needs a path");
+    executable.path = resolve(base_dir, executable.path).string();
+    executables.emplace(name, std::move(executable));
+  }
+  return executables;
+}
+
+std::optional<std::string> validate_executable(const std::string& name,
+                                               const Executable& executable) {
+  const std::string where = "executable '" + name + "'";
+  if (!is_executable(executable.path)) {
+    return where + " is not an executable file: " + executable.path;
+  }
+  if (!executable.check.empty() && !program_runs(executable.path, executable.check)) {
+    return where + " failed its check: " + executable.path;
+  }
+  return std::nullopt;
+}
+
 // Shape only: JSON to struct, with defaults filled and paths resolved. Fails on
 // what cannot be read at all; whether the result makes sense is validate_tool's
 // job, so neither function has to do both badly.
@@ -79,7 +126,7 @@ std::expected<ToolSpec, std::string> parse_tool(const nlohmann::json& entry,
 
   static const std::set<std::string> kToolKeys{
       "name", "description", "input_schema", "strict", "ends_loop",
-      "script", "exec", "env", "timeout_ms", "max_output_bytes"};
+      "exec", "env", "timeout_ms", "max_output_bytes"};
   if (const auto problem = unknown_key(entry, kToolKeys, "tool")) return std::unexpected(*problem);
 
   ToolSpec tool;
@@ -94,7 +141,6 @@ std::expected<ToolSpec, std::string> parse_tool(const nlohmann::json& entry,
         nlohmann::json{{"type", "object"}, {"properties", nlohmann::json::object()}});
     tool.strict = entry.value("strict", false);
     tool.ends_loop = entry.value("ends_loop", false);
-    tool.script = entry.value("script", "");
     if (entry.contains("exec")) tool.exec = entry["exec"].get<std::vector<std::string>>();
     if (entry.contains("env")) tool.env = entry["env"].get<std::vector<std::string>>();
     tool.timeout_ms = entry.value("timeout_ms", 30000);
@@ -103,14 +149,20 @@ std::expected<ToolSpec, std::string> parse_tool(const nlohmann::json& entry,
     return std::unexpected(std::string("tool '") + tool.name + "': " + error.what());
   }
 
-  if (!tool.script.empty()) tool.script = resolve(base_dir, tool.script).string();
-  if (!tool.exec.empty()) tool.exec.front() = resolve(base_dir, tool.exec.front()).string();
+  // An element containing a '/' is a path; anything else is a name or a flag and
+  // is passed through untouched. One rule, no extension sniffing.
+  for (std::string& argument : tool.exec) {
+    if (argument.find('/') != std::string::npos) {
+      argument = resolve(base_dir, argument).string();
+    }
+  }
   return tool;
 }
 
 // Everything checkable without leaving this tool: field rules, the schema
 // contract the API will enforce later, and that whatever it names is on disk.
-std::optional<std::string> validate_tool(const ToolSpec& tool) {
+std::optional<std::string> validate_tool(const ToolSpec& tool,
+                                        const std::map<std::string, Executable>& executables) {
   const std::string where = "tool '" + tool.name + "'";
 
   if (!is_safe_tool_name(tool.name)) {
@@ -131,9 +183,6 @@ std::optional<std::string> validate_tool(const ToolSpec& tool) {
     }
   }
 
-  if (!tool.script.empty() && !tool.exec.empty()) {
-    return where + " sets both script and exec; pick one";
-  }
   // A tool that runs nothing and ends nothing is inert, and almost certainly a
   // forgotten script path rather than an intention.
   if (tool.has_nothing_to_run() && !tool.ends_loop) {
@@ -143,12 +192,32 @@ std::optional<std::string> validate_tool(const ToolSpec& tool) {
   if (tool.timeout_ms <= 0) return where + " needs a positive timeout_ms";
   if (tool.max_output_bytes == 0) return where + " needs a positive max_output_bytes";
 
-  std::error_code code;
-  if (!tool.script.empty() && !std::filesystem::is_regular_file(tool.script, code)) {
-    return where + " script not found: " + tool.script;
+  if (tool.exec.empty()) return std::nullopt;
+
+  const std::string& program = tool.exec.front();
+  if (program.find('/') == std::string::npos) {
+    if (executables.find(program) == executables.end()) {
+      std::string declared;
+      for (const auto& [name, unused] : executables) {
+        (void)unused;
+        declared += (declared.empty() ? "" : ", ") + name;
+      }
+      return where + " names an executable that is not declared: '" + program + "'" +
+             (declared.empty() ? "" : "; declared: " + declared);
+    }
+  } else if (!is_executable(program)) {
+    return where + " exec is not an executable file: " + program;
   }
-  if (!tool.exec.empty() && !is_executable(tool.exec.front())) {
-    return where + " exec is not an executable file: " + tool.exec.front();
+
+  // Everything the parser treated as a path has to be there. A typo in a script
+  // path is the mistake this catches, and turn one is a worse place to find it.
+  std::error_code code;
+  for (std::size_t index = 1; index < tool.exec.size(); ++index) {
+    const std::string& argument = tool.exec[index];
+    if (argument.find('/') == std::string::npos) continue;
+    if (!std::filesystem::exists(argument, code)) {
+      return where + " argument is a path that does not exist: " + argument;
+    }
   }
   return std::nullopt;
 }
@@ -159,6 +228,12 @@ const ToolSpec* Config::find_tool(std::string_view name) const {
   const auto found = std::find_if(tools.begin(), tools.end(),
                                   [&](const ToolSpec& tool) { return tool.name == name; });
   return found == tools.end() ? nullptr : &*found;
+}
+
+std::string Config::resolve_program(const std::string& program) const {
+  if (program.find('/') != std::string::npos) return program;
+  const auto found = executables.find(program);
+  return found == executables.end() ? std::string{} : found->second.path;
 }
 
 bool Config::has_terminating_tool() const {
@@ -186,7 +261,7 @@ std::expected<Config, ConfigError> load_config(const std::filesystem::path& path
 
   static const std::set<std::string> kTopLevel{
       "model", "fallback_model", "effort", "betas", "system_prompt_file",
-      "system_prompt_append", "python", "cwd", "budget", "max_turns",
+      "system_prompt_append", "executables", "cwd", "budget", "max_turns",
       "transcript_path", "allowed_tools", "tools"};
   if (const auto problem = unknown_key(document, kTopLevel, "config")) return fail(*problem);
 
@@ -243,14 +318,19 @@ std::expected<Config, ConfigError> load_config(const std::filesystem::path& path
   }
   if (document["tools"].empty()) return fail("at least one tool is required");
 
+  auto executables = parse_executables(document, config.base_dir);
+  if (!executables) return fail(executables.error());
+  config.executables = std::move(*executables);
+  for (const auto& [name, executable] : config.executables) {
+    if (const auto problem = validate_executable(name, executable)) return fail(*problem);
+  }
+
   std::set<std::string> seen;
-  bool needs_python = false;
   for (const auto& entry : document["tools"]) {
     auto tool = parse_tool(entry, config.base_dir);
     if (!tool) return fail(tool.error());
-    if (const auto problem = validate_tool(*tool)) return fail(*problem);
+    if (const auto problem = validate_tool(*tool, config.executables)) return fail(*problem);
     if (!seen.insert(tool->name).second) return fail("duplicate tool name: " + tool->name);
-    if (!tool->script.empty()) needs_python = true;
     config.tools.push_back(std::move(*tool));
   }
 
@@ -261,20 +341,6 @@ std::expected<Config, ConfigError> load_config(const std::filesystem::path& path
         return fail("allowed_tools names a tool that is not declared: '" + name + "'");
       }
     }
-  }
-
-  const std::string python = document.value("python", "");
-  if (needs_python) {
-    if (python.empty()) return fail("python is required when a tool uses script");
-    config.python = resolve(config.base_dir, python);
-    if (!is_executable(config.python)) {
-      return fail("python is not an executable file: " + config.python.string());
-    }
-    if (!interpreter_runs(config.python)) {
-      return fail("python failed to run: " + config.python.string());
-    }
-  } else if (!python.empty()) {
-    config.python = resolve(config.base_dir, python);
   }
 
   // Without a turn cap the model decides when to stop, which is only safe if it

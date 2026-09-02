@@ -7,7 +7,15 @@
   ],
   "system_prompt_file": "examples/prompts/close.md",
   "system_prompt_append": null,
-  "python": "/usr/bin/python3",
+  "executables": {
+    "python": {
+      "path": "/usr/bin/python3",
+      "check": [
+        "-c",
+        "pass"
+      ]
+    }
+  },
   "cwd": ".",
   "budget": {
     "tokens": 200000,
@@ -37,12 +45,15 @@
         "additionalProperties": false
       },
       "strict": true,
-      "script": "examples/tools/postgres_query.py",
       "env": [
         "TENANT_DSN"
       ],
       "timeout_ms": 30000,
-      "max_output_bytes": 1000000
+      "max_output_bytes": 1000000,
+      "exec": [
+        "python",
+        "examples/tools/postgres_query.py"
+      ]
     },
     {
       "name": "fetch_document",
@@ -60,8 +71,11 @@
         "additionalProperties": false
       },
       "strict": true,
-      "script": "examples/tools/fetch_document.py",
-      "timeout_ms": 15000
+      "timeout_ms": 15000,
+      "exec": [
+        "python",
+        "examples/tools/fetch_document.py"
+      ]
     },
     {
       "name": "work_complete",

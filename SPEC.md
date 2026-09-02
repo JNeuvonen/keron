@@ -34,8 +34,8 @@ Relative paths resolve against the directory holding the config file.
 | `betas` | string[] | no | parsed | Beta headers, e.g. `compact-2026-01-12` for compaction. |
 | `system_prompt_file` | path | yes | live | Read at load; must be non-empty. |
 | `system_prompt_append` | string \| null | no | live | Appended to the prompt. Lets many runs share one file. |
-| `python` | path | when a tool uses `script` | live | Validated by **running** it. |
-| `cwd` | path | no | parsed | Working directory for tool processes. |
+| `executables` | object | when a tool runs something | live | Named programs. See below. |
+| `cwd` | path | no | live | Working directory for tool processes. Defaults to the config's directory. |
 | `budget.tokens` | int | yes | live | Checked before the call that would spend them. |
 | `budget.usd` | number | no | parsed | The unit that actually matters; needs a price table to enforce. |
 | `budget.wall_clock_seconds` | int | yes | live | |
@@ -47,6 +47,40 @@ Relative paths resolve against the directory holding the config file.
 **Status** — `live` means the loop uses it today; `parsed` means it is validated
 and available but nothing consumes it yet, because the provider is not wired.
 
+### `executables`
+
+Every program a tool may run, declared once and referred to by name.
+
+```json
+"executables": {
+  "python": { "path": "/opt/kirjanpito/venv/bin/python", "check": ["-c", "pass"] },
+  "node": "/usr/bin/node"
+}
+```
+
+A string is a path. An object adds `check`: arguments run at load, requiring exit
+0. Exists-and-executable already catches a dangling venv symlink; `check` catches
+the interpreter that stats fine and still will not start.
+
+All declared executables are validated whether referenced or not — a stale entry
+pointing at a missing binary is a config error worth surfacing.
+
+**A tool's `exec[0]` is either a declared name or an absolute path. There is no
+PATH lookup**, deliberately: PATH is how a tool silently runs a different
+interpreter than the one you tested against. An unresolvable name is an error
+listing what is declared.
+
+**Any argument containing a `/` is a path** — resolved against the config file's
+directory and required to exist. Everything else passes through untouched, so
+flags and literals are safe. A bare `foo.py` beside the config is *not* treated as
+a path; write `./foo.py`.
+
+```json
+"exec": ["python", "tools/postgres_query.py"]
+"exec": ["node", "./render.js"]
+"exec": ["/usr/bin/rg", "--json"]
+```
+
 ### `tools[]`
 
 | Field | Type | Required | Notes |
@@ -56,8 +90,7 @@ and available but nothing consumes it yet, because the provider is not wired.
 | `input_schema` | object | no | Must be `{"type": "object", ...}`. Defaults to an empty object schema. |
 | `strict` | bool | no | Requires `additionalProperties: false` and `required`. |
 | `ends_loop` | bool | no | Calling this tool stops the run. |
-| `script` | path | one of | Run with `python`. |
-| `exec` | string[] | one of | Arbitrary argv, for tools that are not Python. |
+| `exec` | string[] | unless `ends_loop` | argv. See **Executables** below. |
 | `env` | string[] | no | Allowlist. Undeclared variables are **absent** from the child. |
 | `timeout_ms` | int | no | Default 30000. On expiry the process **group** is killed. |
 | `max_output_bytes` | int | no | Default 1 MiB. |
