@@ -408,7 +408,15 @@ std::expected<Config, ConfigError> load_config(const std::filesystem::path& path
     }
   }
 
-  if (document.contains("cwd")) config.cwd = resolve(config.base_dir, document["cwd"]);
+  if (document.contains("cwd")) {
+    config.cwd = std::filesystem::path(document["cwd"].get<std::string>());
+    if (!config.cwd.is_absolute()) {
+      return fail("cwd must be an absolute path, not '" + config.cwd.string() + "'");
+    }
+    if (!std::filesystem::is_directory(config.cwd, code)) {
+      return fail("cwd is not a directory: " + config.cwd.string());
+    }
+  }
   if (document.contains("transcript_path")) {
     // Runs are the harness's own output, so a relative path belongs to the home.
     config.transcript_path = resolve(config.home, document["transcript_path"]);

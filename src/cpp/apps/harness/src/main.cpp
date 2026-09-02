@@ -57,6 +57,8 @@ int main(int argc, char** argv) {
   }
   std::cout
             << "home          " << config->home.string() << '\n'
+            << "cwd           "
+            << (config->cwd.empty() ? std::string("(inherited)") : config->cwd.string()) << '\n'
             << "system        " << config->system_prompt_name << " ("
             << config->system_prompt.size() << " bytes)\n"
             << "budget        " << config->budget.tokens << " tokens, "

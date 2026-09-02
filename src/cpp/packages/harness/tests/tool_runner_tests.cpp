@@ -113,6 +113,22 @@ void the_environment_allowlist_bites() {
                 "the tool sees it as absent");
 }
 
+// cwd was parsed and unused for a while; this is the check that it is applied.
+void tools_run_in_the_configured_root() {
+  Config config = load();
+  const ToolRunner inherited{config};
+  const ToolInvocation here = inherited.run(*config.find_tool("where"), "{}");
+  check::expect(here.ok, "the probe ran with no cwd set");
+
+  config.cwd = "/tmp";
+  const ToolRunner rooted{config};
+  const ToolInvocation there = rooted.run(*config.find_tool("where"), "{}");
+  check::expect(there.ok, "and again with one");
+  check::expect(there.output.find("/tmp") != std::string::npos,
+                "the child actually started in the configured root");
+  check::expect(there.output != here.output, "which is not where it started before");
+}
+
 }  // namespace
 
 int main() {
@@ -128,5 +144,6 @@ int main() {
   a_hung_tool_is_killed();
   runaway_output_is_capped();
   the_environment_allowlist_bites();
+  tools_run_in_the_configured_root();
   return check::report("tool_runner");
 }

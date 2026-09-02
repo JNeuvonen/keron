@@ -124,7 +124,12 @@ struct Config {
   // list stays the single place that answers what a tool can see.
   std::map<std::string, std::string> env;
 
-  std::filesystem::path cwd;              // working directory for tool processes
+  // The root tools work in. Absolute, always: a run config is generated per work
+  // slice and often written to a temp directory, where a relative "." would
+  // quietly mean that temp directory rather than anything useful.
+  //
+  // Unset means tools inherit the harness's own working directory.
+  std::filesystem::path cwd;
   std::filesystem::path transcript_path;  // where the run is written, if anywhere
 
   Budget budget;

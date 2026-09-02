@@ -112,6 +112,17 @@
         "type": "object"
       },
       "ends_loop": true
+    },
+    {
+      "name": "where",
+      "description": "fixture tool where",
+      "input_schema": {
+        "type": "object"
+      },
+      "exec": [
+        "python",
+        "./cwd_tool.py"
+      ]
     }
   ]
 }

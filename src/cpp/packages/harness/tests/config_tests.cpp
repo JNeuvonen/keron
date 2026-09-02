@@ -64,7 +64,7 @@ void the_fixture_config_loads() {
     check::expect_eq(config->primary_model()->wire_model_id, std::string("test-model"),
                      "the wire id is what goes on the wire");
   }
-  check::expect_eq(config->tools.size(), std::size_t{8}, "all tools parsed");
+  check::expect_eq(config->tools.size(), std::size_t{9}, "all tools parsed");
   check::expect(!config->system_prompt.empty(), "the prompt was read, not just located");
   check::expect_eq(config->system_prompt_name, std::string("system_prompt.md"), "named in the library");
 
@@ -475,6 +475,29 @@ void the_home_is_not_a_config_field() {
   }
 }
 
+// The root tools work in is absolute or absent. A generated config is often
+// written to a temp directory, where "." would mean that temp directory.
+void the_working_root_is_absolute() {
+  const auto relative = load_config_in_home(write_variant(
+      "relative_cwd", base_config(script_tool("a", "echo_tool.py"), ",\"cwd\":\".\"")));
+  check::expect(!relative.has_value(), "a relative cwd is rejected");
+
+  const auto missing = load_config_in_home(write_variant(
+      "missing_cwd",
+      base_config(script_tool("a", "echo_tool.py"), ",\"cwd\":\"/nonexistent/root\"")));
+  check::expect(!missing.has_value(), "an absolute cwd that is not there is rejected");
+
+  const auto absolute = load_config_in_home(write_variant(
+      "absolute_cwd", base_config(script_tool("a", "echo_tool.py"), ",\"cwd\":\"/tmp\"")));
+  check::expect(absolute.has_value(), "an absolute directory is accepted");
+  if (absolute) check::expect_eq(absolute->cwd.string(), std::string("/tmp"), "verbatim");
+
+  const auto absent = load_config_in_home(write_variant(
+      "no_cwd", base_config(script_tool("a", "echo_tool.py"))));
+  check::expect(absent.has_value(), "and omitting it is fine");
+  if (absent) check::expect(absent->cwd.empty(), "tools then inherit ours");
+}
+
 }  // namespace
 
 int main() {
@@ -498,6 +521,7 @@ int main() {
   environment_declarations_are_checked();
   prompts_are_contained_in_the_library();
   the_home_is_not_a_config_field();
+  the_working_root_is_absolute();
   a_broken_config_never_starts();
   a_broken_interpreter_never_starts();
   return check::report("config");
