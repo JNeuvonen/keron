@@ -1,0 +1,80 @@
+{
+  "model": "test-model",
+  "system_prompt_file": "system_prompt.md",
+  "python": "/usr/bin/python3",
+  "max_turns": 10,
+  "budget": {
+    "tokens": 100000,
+    "wall_clock_seconds": 60
+  },
+  "tools": [
+    {
+      "name": "echo",
+      "description": "fixture tool echo",
+      "input_schema": {
+        "type": "object"
+      },
+      "script": "echo_tool.py"
+    },
+    {
+      "name": "noisy",
+      "description": "fixture tool noisy",
+      "input_schema": {
+        "type": "object"
+      },
+      "script": "noisy_tool.py"
+    },
+    {
+      "name": "stderr_noise",
+      "description": "fixture tool stderr_noise",
+      "input_schema": {
+        "type": "object"
+      },
+      "script": "stderr_tool.py"
+    },
+    {
+      "name": "failing",
+      "description": "fixture tool failing",
+      "input_schema": {
+        "type": "object"
+      },
+      "script": "fail_tool.py"
+    },
+    {
+      "name": "slow",
+      "description": "fixture tool slow",
+      "input_schema": {
+        "type": "object"
+      },
+      "script": "slow_tool.py",
+      "timeout_ms": 400
+    },
+    {
+      "name": "big",
+      "description": "fixture tool big",
+      "input_schema": {
+        "type": "object"
+      },
+      "script": "big_tool.py",
+      "max_output_bytes": 1000
+    },
+    {
+      "name": "env_probe",
+      "description": "fixture tool env_probe",
+      "input_schema": {
+        "type": "object"
+      },
+      "script": "env_tool.py",
+      "env": [
+        "HARNESS_TEST_ALLOWED"
+      ]
+    },
+    {
+      "name": "work_complete",
+      "description": "Signal that the work is finished.",
+      "input_schema": {
+        "type": "object"
+      }
+    }
+  ]
+}

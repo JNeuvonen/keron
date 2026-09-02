@@ -1,0 +1,18 @@
+# clangd here is Clang 18 reading libstdc++ 13 headers, and the two disagree
+# about one macro: libstdc++'s <expected> is guarded on __cpp_concepts >= 202002L
+# and Clang 18 still reports 201907L, so the whole header compiles out and every
+# std::expected in the ledger becomes "no template named 'expected'". GCC reports
+# 202002L, which is why the real build never sees this.
+#
+# Defining it here affects clangd only. Drop this once the toolchain has Clang 19.
+CompileFlags:
+  CompilationDatabase: build
+  Add:
+    - -std=c++23
+    - -D__cpp_concepts=202002L
+    - -Wno-builtin-macro-redefined
+    - -Wno-macro-redefined
+
+Index:
+  Background: Build
+  StandardLibrary: Yes

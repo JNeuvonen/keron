@@ -1,0 +1,10 @@
+# Present so that formatters belonging to different editors and different agents
+# cannot each impose their own default and churn files they only meant to touch
+# in one place. Matches the style already in the tree.
+---
+Language: Cpp
+BasedOnStyle: Google
+ColumnLimit: 100
+IndentWidth: 2
+DerivePointerAlignment: false
+PointerAlignment: Left

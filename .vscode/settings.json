@@ -1,0 +1,17 @@
+{
+  "clangd.arguments": [
+    "--compile-commands-dir=${workspaceFolder}/build",
+    "--query-driver=/usr/bin/g++,/usr/bin/c++,/usr/bin/gcc",
+    "--header-insertion=never",
+    "--background-index"
+  ],
+  "C_Cpp.intelliSenseEngine": "disabled",
+  "files.watcherExclude": {
+    "**/build/**": true,
+    "**/.cache/**": true
+  },
+  "search.exclude": {
+    "**/build/**": true,
+    "**/.cache/**": true
+  }
+}

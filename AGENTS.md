@@ -1,0 +1,91 @@
+# genericharness
+
+A domain-free agentic tool-calling loop. It knows about a model, a system
+prompt, a set of declared tools, and budgets. It knows nothing else.
+
+Point it at a different config and it is a different agent. A consumer ships two
+things: **a config JSON and a directory of scripts.**
+
+## The contract
+
+Tools are subprocesses. The harness writes the tool's arguments as JSON to the
+child's stdin and reads a JSON result from its stdout.
+
+- **stdout must parse as exactly one JSON value.** A stray `print()` is a hard
+  failure that shows the raw output, not something the harness tries to salvage.
+  Guessing which line was meant to be the result is how a wrong number reaches a
+  ledger.
+- **stderr is captured as a log and never parsed.** Warnings and tracebacks are
+  harmless.
+- **A non-zero exit is a failure,** and the tool's stderr is handed to the model
+  so it can react rather than retry blindly.
+- **Each tool declares the environment variables it receives.** Everything else,
+  including a credential meant for a different tool, is absent from the child
+  rather than merely unused by it.
+- **Timeouts kill the process group,** so a tool that shells out cannot leave
+  orphans holding connections.
+- **A tool with neither `script` nor `exec` is a signal tool.** The loop records
+  the call and stops without executing anything. That is how a consumer expresses
+  `work_complete` or `needs_human` without the harness knowing what those mean.
+
+Because the harness only ever executes what the config names, **safety is the
+tool's job**. A read-only SQL tool is read-only because its DSN says so, not
+because the harness checked.
+
+## What stays out
+
+Prompts, tool implementations, orchestration, storage, tenancy, retry policy
+across runs, and anything that knows what the agent is for. This repository
+contains no code, path, schema, or environment variable belonging to another
+project, and adding one is the way this stops being reusable.
+
+The loop also never decides whether to run again. It stops and reports why; the
+caller reads the stop reason and decides, because only the caller knows what
+unfinished means.
+
+## Config
+
+```json
+{
+  "model": "claude-sonnet-5",
+  "system_prompt_file": "prompts/close.md",
+  "python": "/opt/venv/bin/python",
+  "max_turns": 40,
+  "budget": { "tokens": 200000, "wall_clock_seconds": 900 },
+  "tools": [
+    { "name": "postgres_query", "description": "Read-only SQL.",
+      "input_schema": { "type": "object" },
+      "script": "tools/postgres_query.py",
+      "env": ["TENANT_DSN"], "timeout_ms": 30000, "max_output_bytes": 1000000 },
+    { "name": "work_complete", "description": "Signal that the work is finished.",
+      "input_schema": { "type": "object" } }
+  ]
+}
+```
+
+Relative paths resolve against the config file. `python` is required only when a
+tool uses `script`, and is validated by **running** it — a venv whose interpreter
+is a dangling symlink passes a stat and fails on first use.
+
+`load_config` checks everything it can reach before a run starts: interpreter,
+every script and exec target, tool names, budgets, the prompt file. A run that
+cannot work must not spend tokens discovering that at turn forty.
+
+```bash
+harness --config run.json     # validate and print the resolved plan
+```
+
+## State
+
+The provider is not wired yet. `ModelClient` is a `std::function` seam, so the
+loop, the tool protocol and the config are exercised end to end against scripted
+responses and real Python tool scripts, with no network.
+
+## Build
+
+```bash
+./scripts/build.sh     # configure, build, run tests
+```
+
+C++23, CMake, Ninja. One dependency: nlohmann/json, fetched as a pinned release
+at configure time. No package manager.
