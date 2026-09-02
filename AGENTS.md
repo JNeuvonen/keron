@@ -45,6 +45,11 @@ unfinished means.
 
 ## Config
 
+The full field reference is [SPEC.md](SPEC.md); [EXAMPLE_SPEC.json](EXAMPLE_SPEC.json)
+is the canonical example and is loaded by the test suite, so it cannot drift from
+what the loader accepts.
+
+
 ```json
 {
   "model": "claude-sonnet-5",

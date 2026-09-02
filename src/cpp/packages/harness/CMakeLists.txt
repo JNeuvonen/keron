@@ -12,6 +12,7 @@ foreach(suite config tool_runner loop)
   add_executable(${suite}_tests tests/${suite}_tests.cpp)
   target_link_libraries(${suite}_tests PRIVATE harness testing)
   target_compile_definitions(${suite}_tests PRIVATE
+    REPO_ROOT="${CMAKE_SOURCE_DIR}"
     FIXTURE_DIR="${FIXTURE_DIR}"
     PYTHON_PATH="${Python3_EXECUTABLE}"
   )
