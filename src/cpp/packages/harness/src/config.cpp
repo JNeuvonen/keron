@@ -326,7 +326,10 @@ std::vector<std::string> Config::available_prompts() const {
   std::vector<std::string> names;
   std::error_code code;
   for (const auto& entry : std::filesystem::directory_iterator(prompt_library(), code)) {
-    if (entry.is_regular_file(code)) names.push_back(entry.path().filename().string());
+    // Roles, not filenames: a config names "close", the library holds close.md.
+    if (entry.is_regular_file(code) && entry.path().extension() == ".md") {
+      names.push_back(entry.path().stem().string());
+    }
   }
   std::sort(names.begin(), names.end());
   return names;
@@ -365,7 +368,7 @@ std::expected<Config, ConfigError> load_config(const std::filesystem::path& path
   if (!document.is_object()) return fail("config must be a JSON object");
 
   static const std::set<std::string> kTopLevel{
-      "models", "system_prompt",
+      "models", "agent_role",
       "context", "compaction", "executables", "env", "budget", "max_turns",
       "tools"};
   if (const auto problem = unknown_key(document, kTopLevel, "config")) return fail(*problem);
@@ -383,23 +386,27 @@ std::expected<Config, ConfigError> load_config(const std::filesystem::path& path
     return fail("no prompt library at " + config.prompt_library().string());
   }
 
-  config.system_prompt_name = document.value("system_prompt", "");
-  if (config.system_prompt_name.empty()) {
-    return fail("system_prompt is required: the name of a file in the prompt library");
+  config.agent_role = document.value("agent_role", "");
+  if (config.agent_role.empty()) {
+    return fail("agent_role is required: a role held by the prompt library");
   }
-  const auto prompt_file = config.prompt_path(config.system_prompt_name);
+  const auto prompt_file = config.prompt_path(config.agent_role + ".md");
   if (prompt_file.empty()) {
-    return fail("system_prompt '" + config.system_prompt_name +
-                "' does not resolve inside the prompt library");
+    std::string available;
+    for (const std::string& role : config.available_prompts()) {
+      available += (available.empty() ? "" : ", ") + role;
+    }
+    return fail("no role '" + config.agent_role + "' in the prompt library" +
+                (available.empty() ? "" : "; available: " + available));
   }
   {
     std::ifstream prompt(prompt_file);
     if (!prompt) return fail("cannot read prompt: " + prompt_file.string());
     std::ostringstream buffer;
     buffer << prompt.rdbuf();
-    config.system_prompt = buffer.str();
+    config.role_prompt = buffer.str();
   }
-  if (config.system_prompt.empty()) return fail("prompt is empty: " + prompt_file.string());
+  if (config.role_prompt.empty()) return fail("role prompt is empty: " + prompt_file.string());
 
   if (document.contains("env")) {
     if (!document["env"].is_object()) return fail("env must be an object of name to value");
@@ -488,13 +495,15 @@ std::expected<Config, ConfigError> load_config(const std::filesystem::path& path
     const auto& entry = document["compaction"];
     if (!entry.is_object()) return fail("compaction must be an object");
     static const std::set<std::string> kKeys{"threshold", "tool_output_max_chars",
-                                             "protect_recent_messages"};
+                                             "protect_recent_messages",
+                                             "protect_leading_messages"};
     if (const auto problem = unknown_key(entry, kKeys, "compaction")) return fail(*problem);
 
     config.compaction.threshold = entry.value("threshold", 0.75);
     config.compaction.tool_output_max_chars =
         entry.value("tool_output_max_chars", std::size_t{2000});
     config.compaction.protect_recent_messages = entry.value("protect_recent_messages", 8);
+    config.compaction.protect_leading_messages = entry.value("protect_leading_messages", 4);
 
     if (config.compaction.threshold <= 0.0 || config.compaction.threshold > 1.0) {
       return fail("compaction.threshold must be between 0 and 1");
@@ -504,6 +513,9 @@ std::expected<Config, ConfigError> load_config(const std::filesystem::path& path
     }
     if (config.compaction.protect_recent_messages < 0) {
       return fail("compaction.protect_recent_messages cannot be negative");
+    }
+    if (config.compaction.protect_leading_messages < 0) {
+      return fail("compaction.protect_leading_messages cannot be negative");
     }
   }
 

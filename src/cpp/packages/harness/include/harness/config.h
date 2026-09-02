@@ -57,6 +57,11 @@ struct Compaction {
   // far more than it needs the twentieth query result from an hour ago.
   int protect_recent_messages = 8;
 
+  // So is the opening. The first tool results usually establish the working set,
+  // and dropping them makes the agent fetch it all again — costing more than the
+  // prune saved. The task itself is never a tool result and so is never pruned.
+  int protect_leading_messages = 4;
+
   std::int64_t trigger_tokens(std::int64_t context_tokens) const {
     return static_cast<std::int64_t>(static_cast<double>(context_tokens) * threshold);
   }
@@ -150,8 +155,11 @@ struct Config {
   // customer's directory rather than wherever the scheduler happened to start us.
   std::filesystem::path home;
 
-  std::string system_prompt_name;  // a file inside the prompt library
-  std::string system_prompt;       // its contents, verbatim
+  // Which role this agent plays. Resolved to <role>.md in the prompt library, so
+  // a config names a role and the library holds them — the shape subagents will
+  // need, where each names its own role against the same set.
+  std::string agent_role;
+  std::string role_prompt;  // the role file's contents, verbatim
 
   ContextProvider context;
   Compaction compaction;

@@ -40,8 +40,8 @@ std::filesystem::path write_variant(const std::string& name, const std::string& 
 }
 
 std::string base_config(const std::string& tools, const std::string& extra = "") {
-  return std::string("{\"models\":[" + std::string(kTestModel) + "],\"system_prompt\":\"") +
-         "system_prompt.md" +
+  return std::string("{\"models\":[" + std::string(kTestModel) + "],\"agent_role\":\"") +
+         "test" +
          "\",\"executables\":{\"python\":\"" + PYTHON_PATH +
          "\"},\"max_turns\":5,\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10}" +
          extra + ",\"tools\":[" + tools + "]}";
@@ -65,8 +65,8 @@ void the_fixture_config_loads() {
                      "the wire id is what goes on the wire");
   }
   check::expect_eq(config->tools.size(), std::size_t{9}, "all tools parsed");
-  check::expect(!config->system_prompt.empty(), "the prompt was read, not just located");
-  check::expect_eq(config->system_prompt_name, std::string("system_prompt.md"), "named in the library");
+  check::expect(!config->role_prompt.empty(), "the role prompt was read, not just located");
+  check::expect_eq(config->agent_role, std::string("test"), "named as a role");
 
   const ToolSpec* echo = config->find_tool("echo");
   check::expect(echo != nullptr, "tools are addressable by name");
@@ -98,8 +98,8 @@ void a_broken_config_never_starts() {
     check::expect(!config.has_value(), because);
   };
 
-  rejects("no_models", "{\"system_prompt\":\"x\"}", "models is required");
-  rejects("empty_models", "{\"models\":[],\"system_prompt\":\"x\"}",
+  rejects("no_models", "{\"agent_role\":\"x\"}", "models is required");
+  rejects("empty_models", "{\"models\":[],\"agent_role\":\"x\"}",
           "an empty models list names nothing to run");
   rejects("bad_json", "{ not json", "malformed JSON is rejected");
   rejects("no_tools", base_config(""), "a run with no tools is pointless");
@@ -122,8 +122,8 @@ void a_broken_config_never_starts() {
           base_config("{\"name\":\"a\",\"description\":\"d\",\"exec\":[\"/nope/missing\"]}"),
           "an exec target that is not executable is rejected");
   rejects("zero_budget",
-          std::string("{\"models\":[" + std::string(kTestModel) + "],\"system_prompt\":\"") +
-              "system_prompt.md" +
+          std::string("{\"models\":[" + std::string(kTestModel) + "],\"agent_role\":\"") +
+              "test" +
               "\",\"max_turns\":5,\"budget\":{\"tokens\":0,\"wall_clock_seconds\":10},\"tools\":[" +
               "{\"name\":\"a\",\"description\":\"d\"}]}",
           "a zero token budget is a configuration mistake, not a valid run");
@@ -133,8 +133,8 @@ void a_broken_config_never_starts() {
 void a_broken_interpreter_never_starts() {
   const auto missing = load_config_in_home(write_variant(
       "no_python",
-      std::string("{\"models\":[" + std::string(kTestModel) + "],\"system_prompt\":\"") +
-          "system_prompt.md" +
+      std::string("{\"models\":[" + std::string(kTestModel) + "],\"agent_role\":\"") +
+          "test" +
           "\",\"python\":\"/nonexistent/python\",\"max_turns\":5," +
           "\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},\"tools\":[" +
           script_tool("a", "echo_tool.py") + "]}"));
@@ -144,8 +144,8 @@ void a_broken_interpreter_never_starts() {
   // succeeds by accident, so use something that will not.
   const auto not_python = load_config_in_home(write_variant(
       "false_python",
-      std::string("{\"models\":[" + std::string(kTestModel) + "],\"system_prompt\":\"") +
-          "system_prompt.md" +
+      std::string("{\"models\":[" + std::string(kTestModel) + "],\"agent_role\":\"") +
+          "test" +
           "\",\"python\":\"/bin/false\",\"max_turns\":5," +
           "\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},\"tools\":[" +
           script_tool("a", "echo_tool.py") + "]}"));
@@ -153,8 +153,8 @@ void a_broken_interpreter_never_starts() {
 
   const auto omitted = load_config_in_home(write_variant(
       "python_omitted",
-      std::string("{\"models\":[" + std::string(kTestModel) + "],\"system_prompt\":\"") +
-          "system_prompt.md" +
+      std::string("{\"models\":[" + std::string(kTestModel) + "],\"agent_role\":\"") +
+          "test" +
           "\",\"max_turns\":5,\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},\"tools\":[" +
           script_tool("a", "echo_tool.py") + "]}"));
   check::expect(!omitted.has_value(), "a script tool with no interpreter configured is rejected");
@@ -162,8 +162,8 @@ void a_broken_interpreter_never_starts() {
   // A config with only signal tools needs no interpreter at all.
   const auto signals_only = load_config_in_home(write_variant(
       "signals_only",
-      std::string("{\"models\":[" + std::string(kTestModel) + "],\"system_prompt\":\"") +
-          "system_prompt.md" +
+      std::string("{\"models\":[" + std::string(kTestModel) + "],\"agent_role\":\"") +
+          "test" +
           "\",\"max_turns\":5,\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},\"tools\":[" +
           "{\"name\":\"done\",\"description\":\"d\",\"ends_loop\":true}]}"));
   check::expect(signals_only.has_value(), "python is only required when a tool needs it");
@@ -264,10 +264,10 @@ void schema_and_allowlist_rules_hold() {
 // Without a turn cap the model decides when to stop, so it must have something to
 // stop with.
 void an_unset_turn_cap_requires_a_terminating_tool() {
-  const std::string prompt = "system_prompt.md";
+  const std::string prompt = "test";
   const auto with_terminator = load_config_in_home(write_variant(
       "no_cap_ok",
-      "{\"models\":[" + std::string(kTestModel) + "],\"system_prompt\":\"" + prompt +
+      "{\"models\":[" + std::string(kTestModel) + "],\"agent_role\":\"" + prompt +
           "\",\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},\"tools\":["
           "{\"name\":\"done\",\"description\":\"d\",\"ends_loop\":true}]}"));
   check::expect(with_terminator.has_value(), "no turn cap is fine when a tool can end the run");
@@ -278,7 +278,7 @@ void an_unset_turn_cap_requires_a_terminating_tool() {
 
   const auto without = load_config_in_home(write_variant(
       "no_cap_no_exit",
-      "{\"models\":[" + std::string(kTestModel) + "],\"system_prompt\":\"" + prompt + "\",\"python\":\"" +
+      "{\"models\":[" + std::string(kTestModel) + "],\"agent_role\":\"" + prompt + "\",\"python\":\"" +
           PYTHON_PATH +
           "\",\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},\"tools\":[" +
           script_tool("a", "echo_tool.py") + "]}"));
@@ -298,7 +298,7 @@ void an_inert_tool_is_rejected() {
 // argv[0] is an alias or an absolute path. There is no PATH lookup, because PATH
 // is how a tool silently runs a different interpreter than the one you tested.
 void executables_resolve_by_name_only() {
-  const std::string prompt = "system_prompt.md";
+  const std::string prompt = "test";
   const auto with_alias = load_config_in_home(write_variant(
       "alias_ok", base_config(script_tool("a", "echo_tool.py"))));
   check::expect(with_alias.has_value(), "a declared alias resolves");
@@ -321,7 +321,7 @@ void executables_resolve_by_name_only() {
           base_config("{\"name\":\"a\",\"description\":\"d\",\"exec\":[\"ls\"]}"),
           "a real program on PATH still has to be declared");
   rejects("missing_executable",
-          std::string("{\"models\":[" + std::string(kTestModel) + "],\"system_prompt\":\"") + prompt +
+          std::string("{\"models\":[" + std::string(kTestModel) + "],\"agent_role\":\"") + prompt +
               "\",\"executables\":{\"python\":\"/nonexistent/python\"},\"max_turns\":5,"
               "\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},\"tools\":[" +
               script_tool("a", "echo_tool.py") + "]}",
@@ -329,7 +329,7 @@ void executables_resolve_by_name_only() {
   // Exists and is executable, but will not do what it is asked: this is the case
   // exists-and-executable cannot catch on its own.
   rejects("failing_check",
-          std::string("{\"models\":[" + std::string(kTestModel) + "],\"system_prompt\":\"") + prompt +
+          std::string("{\"models\":[" + std::string(kTestModel) + "],\"agent_role\":\"") + prompt +
               "\",\"executables\":{\"python\":{\"path\":\"/bin/false\","
               "\"check\":[\"-c\",\"pass\"]}},"
               "\"max_turns\":5,\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},"
@@ -339,7 +339,7 @@ void executables_resolve_by_name_only() {
   // Without a check, exists-and-executable is the whole bar.
   const auto no_check = load_config_in_home(write_variant(
       "no_check",
-      std::string("{\"models\":[" + std::string(kTestModel) + "],\"system_prompt\":\"") + prompt +
+      std::string("{\"models\":[" + std::string(kTestModel) + "],\"agent_role\":\"") + prompt +
           "\",\"executables\":{\"anything\":\"/bin/false\"},\"max_turns\":5,"
           "\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},"
           "\"tools\":[{\"name\":\"a\",\"description\":\"d\",\"exec\":[\"anything\"]}]}"));
@@ -347,7 +347,7 @@ void executables_resolve_by_name_only() {
 
   // The old surface is gone, and unknown-field rejection makes that loud.
   rejects("old_python_field",
-          std::string("{\"models\":[" + std::string(kTestModel) + "],\"system_prompt\":\"") + prompt +
+          std::string("{\"models\":[" + std::string(kTestModel) + "],\"agent_role\":\"") + prompt +
               "\",\"python\":\"" + PYTHON_PATH +
               "\",\"max_turns\":5,\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},"
               "\"tools\":[{\"name\":\"a\",\"description\":\"d\",\"ends_loop\":true}]}",
@@ -440,7 +440,7 @@ void prompts_are_contained_in_the_library() {
                    "the library lives inside the home");
   check::expect_eq(config->runs_dir().filename().string(), std::string("runs"),
                    "and so do runs");
-  check::expect(!config->prompt_path("close.md").empty(), "a prompt in the library resolves");
+  check::expect(!config->prompt_path("bookkeeper.md").empty(), "a prompt in the library resolves");
   check::expect(config->prompt_path("../../etc/passwd").empty(), "a traversal does not");
   check::expect(config->prompt_path("../tools/postgres_query.py").empty(),
                 "not even to a real file just outside it");
@@ -450,16 +450,16 @@ void prompts_are_contained_in_the_library() {
 
   const auto prompts = config->available_prompts();
   check::expect(prompts.size() >= 2, "the library lists what a subagent could name");
-  check::expect(std::find(prompts.begin(), prompts.end(), "close.md") != prompts.end(),
+  check::expect(std::find(prompts.begin(), prompts.end(), "bookkeeper") != prompts.end(),
                 "including the one this run uses");
 
   const auto escaping = load_config_in_home(write_variant(
       "escaping_prompt",
-      std::string("{\"models\":[" + std::string(kTestModel) + "],\"system_prompt\":\"") +
+      std::string("{\"models\":[" + std::string(kTestModel) + "],\"agent_role\":\"") +
           fixtures().string() +
           // A file that genuinely exists one level up, so what rejects this is
           // containment rather than the file simply being missing.
-          "\",\"system_prompt\":\"../loop_tests.cpp\",\"max_turns\":5,"
+          "\",\"agent_role\":\"../loop_tests\",\"max_turns\":5,"
           "\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},\"tools\":["
           "{\"name\":\"done\",\"description\":\"d\",\"ends_loop\":true}]}"));
   check::expect(!escaping.has_value(), "a system_prompt that escapes the library is rejected");

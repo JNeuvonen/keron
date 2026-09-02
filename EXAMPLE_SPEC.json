@@ -21,7 +21,7 @@
       "context_tokens": 200000
     }
   ],
-  "system_prompt": "close.md",
+  "agent_role": "bookkeeper",
   "context": {
     "exec": [
       "python",

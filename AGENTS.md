@@ -57,7 +57,7 @@ what the loader accepts.
 {
   "models": [{ "id": "opus", "base_url": "https://api.anthropic.com/v1",
                "wire_model_id": "claude-opus-5", "api_key_env": "ANTHROPIC_API_KEY" }],
-  "system_prompt": "close.md",
+  "agent_role": "bookkeeper",
   "context": { "exec": ["python", "context/accounts.py"], "env": ["CLIENT_ID"] },
   "executables": { "python": "/opt/venv/bin/python" },
   "max_turns": 40,

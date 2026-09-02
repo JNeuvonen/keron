@@ -196,11 +196,11 @@ void context_is_assembled_into_the_system_prompt() {
 
   check::expect(system.text.find("<environment>") != std::string::npos,
                 "the harness contributes what it knows");
-  check::expect(system.text.find(config.system_prompt) != std::string::npos,
+  check::expect(system.text.find(config.role_prompt) != std::string::npos,
                 "the prompt file is included verbatim");
   check::expect(system.text.find("CHART:") != std::string::npos,
                 "and the fetched context");
-  check::expect(system.text.find("<environment>") < system.text.find(config.system_prompt),
+  check::expect(system.text.find("<environment>") < system.text.find(config.role_prompt),
                 "in a stable order, because this is the cached prefix");
 
   check::expect_eq(first_user.text, std::string("close September"),
@@ -213,6 +213,7 @@ void old_tool_output_is_pruned_and_recent_output_is_not() {
   Config config = load();
   config.compaction.tool_output_max_chars = 50;
   config.compaction.protect_recent_messages = 2;
+  config.compaction.protect_leading_messages = 1;  // just the system prompt
 
   Transcript transcript;
   transcript.messages.push_back(Message{Role::System, "prompt", {}, {}, false});
@@ -234,6 +235,52 @@ void old_tool_output_is_pruned_and_recent_output_is_not() {
 
   check::expect(!prune_tool_output(transcript, config.compaction).did_anything(),
                 "a second pass finds nothing left to cut");
+}
+
+// The opening establishes the working set. Dropping it makes the agent fetch it
+// all again, which costs more than the prune saved.
+void the_opening_is_protected_too() {
+  Config config = load();
+  config.compaction.tool_output_max_chars = 50;
+  config.compaction.protect_recent_messages = 1;
+  config.compaction.protect_leading_messages = 3;
+
+  Transcript transcript;
+  transcript.messages.push_back(Message{Role::System, "prompt", {}, {}, false});
+  transcript.messages.push_back(Message{Role::User, "the original task", {}, {}, false});
+  for (int index = 0; index < 6; ++index) {
+    transcript.messages.push_back(
+        Message{Role::ToolResult, std::string(500, 'x'), {}, "call", false});
+  }
+
+  prune_tool_output(transcript, config.compaction);
+
+  check::expect_eq(transcript.messages[0].text, std::string("prompt"), "system prompt survives");
+  check::expect_eq(transcript.messages[1].text, std::string("the original task"),
+                   "and so does the original task");
+  check::expect_eq(transcript.messages[2].text.size(), std::size_t{500},
+                   "the first tool result is inside the protected opening");
+  check::expect(transcript.messages[3].text.size() < 200, "the one after it is not");
+  check::expect_eq(transcript.messages.back().text.size(), std::size_t{500},
+                   "and the newest is still protected at the other end");
+}
+
+// Even with nothing protected, the task is not a tool result and so is never cut.
+void the_task_is_never_pruned() {
+  Config config = load();
+  config.compaction.tool_output_max_chars = 10;
+  config.compaction.protect_recent_messages = 0;
+  config.compaction.protect_leading_messages = 0;
+
+  Transcript transcript;
+  transcript.messages.push_back(Message{Role::System, std::string(500, 's'), {}, {}, false});
+  transcript.messages.push_back(Message{Role::User, std::string(500, 't'), {}, {}, false});
+  transcript.messages.push_back(Message{Role::ToolResult, std::string(500, 'x'), {}, "c", false});
+
+  prune_tool_output(transcript, config.compaction);
+  check::expect_eq(transcript.messages[0].text.size(), std::size_t{500}, "system prompt intact");
+  check::expect_eq(transcript.messages[1].text.size(), std::size_t{500}, "task intact");
+  check::expect(transcript.messages[2].text.size() < 100, "only tool output is cut");
 }
 
 // Crossing the threshold prunes rather than failing.
@@ -296,6 +343,8 @@ int main() {
   a_model_error_ends_the_run();
   context_is_assembled_into_the_system_prompt();
   old_tool_output_is_pruned_and_recent_output_is_not();
+  the_opening_is_protected_too();
+  the_task_is_never_pruned();
   crossing_the_threshold_prunes();
   a_failing_context_stops_the_run();
   return check::report("loop");

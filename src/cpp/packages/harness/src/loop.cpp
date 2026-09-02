@@ -16,7 +16,8 @@ PruneResult prune_tool_output(Transcript& transcript, const Compaction& policy) 
           ? transcript.messages.size() - static_cast<std::size_t>(policy.protect_recent_messages)
           : 0;
 
-  for (std::size_t index = 0; index < protected_from; ++index) {
+  const std::size_t start = static_cast<std::size_t>(policy.protect_leading_messages);
+  for (std::size_t index = start; index < protected_from; ++index) {
     Message& message = transcript.messages[index];
     if (message.role != Role::ToolResult || message.pruned) continue;
     if (message.text.size() <= policy.tool_output_max_chars) continue;

@@ -28,7 +28,7 @@ std::string environment_section(const Config& config) {
 PromptSections build_prompt(const Config& config, std::string_view context) {
   PromptSections sections;
   sections.environment = environment_section(config);
-  sections.instructions = config.system_prompt;
+  sections.instructions = config.role_prompt;
   if (!context.empty()) sections.context = std::string(context);
   return sections;
 }

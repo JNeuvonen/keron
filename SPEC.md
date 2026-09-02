@@ -33,7 +33,7 @@ Relative paths resolve against the directory holding the config file.
 | Field | Type | Required | Status | Notes |
 |---|---|---|---|---|
 | `models` | object[] | yes | live | Endpoints, tried in order. See below. |
-| `system_prompt` | string | yes | live | A file inside the home's prompt library. |
+| `agent_role` | string | yes | live | A role held by the home's prompt library. |
 | `context` | object | no | live | Fetches dynamic context at run start. See below. |
 | `compaction` | object | no | live | When and how to prune. See below. |
 | `executables` | object | when a tool runs something | live | Named programs. See below. |
@@ -72,13 +72,19 @@ Runs are written to `runs/` under the home. There is no config field for it — 
 run's output is the harness's own, and a config that could redirect it is a
 config that can scatter the audit trail.
 
-### Prompts
+### Roles
 
 ```json
-"system_prompt": "close.md"
+"agent_role": "bookkeeper"
 ```
 
-Prompts are named, not pathed, and resolve inside `prompts_library`. A name that
+An agent plays a role, and the library holds one file per role — `bookkeeper`
+resolves to `prompts_library/bookkeeper.md`. A config names a role, not a path,
+which is the shape subagents need: each will name its own role against the same
+library, and the set of roles any run could load is exactly what that directory
+holds. An unknown role is refused with the available ones listed.
+
+Roles resolve inside `prompts_library`. A name that
 escapes it is rejected, checked on the canonical path so `../` cannot walk out —
 so neither a config nor, later, a subagent definition can read an arbitrary file.
 
@@ -119,7 +125,8 @@ against a chart of accounts it could not read is worse than no run at all.
 "compaction": {
   "threshold": 0.75,
   "tool_output_max_chars": 2000,
-  "protect_recent_messages": 8
+  "protect_recent_messages": 8,
+  "protect_leading_messages": 4
 }
 ```
 
@@ -128,6 +135,12 @@ oldest tool results are truncated. Tool output dominates a long run — two hund
 query results dwarf any prompt — so cutting them buys the most room for the least
 loss, and the most recent messages are left intact because the model needs its
 working state more than the twentieth result from an hour ago.
+
+Both ends are protected. The tail because the model needs its immediate working
+state; the opening because the first tool results usually establish the working
+set, and dropping them makes the agent fetch it all again — costing more than the
+prune saved. The original task is never at risk regardless: it is a user message,
+and only tool results are ever cut.
 
 Truncation is marked in the text, so the model can tell a cut result from a short
 one, and it happens once per message.

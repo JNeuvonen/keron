@@ -32,7 +32,7 @@ int main(int argc, char** argv) {
 
   const std::vector<std::string> prompts = config->available_prompts();
   if (prompts.size() > 1) {
-    std::cout << "library       ";
+    std::cout << "roles         ";
     for (std::size_t index = 0; index < prompts.size(); ++index) {
       std::cout << (index == 0 ? "" : ", ") << prompts[index];
     }
@@ -58,8 +58,8 @@ int main(int argc, char** argv) {
   std::cout
             << "home          " << config->home.string() << '\n'
 
-            << "system        " << config->system_prompt_name << " ("
-            << config->system_prompt.size() << " bytes)\n"
+            << "role          " << config->agent_role << " ("
+            << config->role_prompt.size() << " bytes)\n"
             << "compaction    prunes tool output at "
             << static_cast<int>(config->compaction.threshold * 100) << "% of the window\n"
             << "budget        " << config->budget.tokens << " tokens, "
