@@ -42,7 +42,6 @@ Relative paths resolve against the directory holding the config file.
 | `budget.usd` | number | no | parsed | The unit that actually matters; needs a price table to enforce. |
 | `budget.wall_clock_seconds` | int | yes | live | |
 | `budget.max_turns` | int | no | live | Omit or 0 for no cap — then a tool must set `ends_loop`. Also accepted top-level as `max_turns`. |
-| `transcript_path` | path | no | parsed | Where the run is written for replay and audit. |
 | `tools[]` | array | yes | live | At least one. |
 
 **Status** — `live` means the loop uses it today; `parsed` means it is validated
@@ -78,8 +77,9 @@ config** — a config gets committed and shared, and a home is a property of the
 machine it runs on, not of the run. Setting `home` in a config is rejected as an
 unknown field.
 
-A `transcript_path` that is relative resolves against the home, since a run's
-output is the harness's own.
+Runs are written to `runs/` under the home. There is no config field for it — a
+run's output is the harness's own, and a config that could redirect it is a
+config that can scatter the audit trail.
 
 ### Prompts
 

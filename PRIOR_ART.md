@@ -112,7 +112,8 @@ implement.
 **Sessions — `resume`, `session_id`, `fork_session`, `continue_conversation`.**
 We decided the loop is stateless: it stops, reports why, and the caller decides
 whether to run again, because only the caller knows what unfinished means.
-`transcript_path` covers the part that matters, which is replay and audit.
+Runs are written under the harness home, which covers the part that matters —
+replay and audit — without a config field that could scatter them.
 
 ## Deferred rather than rejected
 

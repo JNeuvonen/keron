@@ -130,7 +130,6 @@ struct Config {
   //
   // Unset means tools inherit the harness's own working directory.
   std::filesystem::path cwd;
-  std::filesystem::path transcript_path;  // where the run is written, if anywhere
 
   Budget budget;
   std::vector<ToolSpec> tools;

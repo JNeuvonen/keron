@@ -358,7 +358,7 @@ std::expected<Config, ConfigError> load_config(const std::filesystem::path& path
   static const std::set<std::string> kTopLevel{
       "models", "system_prompt",
       "system_prompt_append", "executables", "env", "cwd", "budget", "max_turns",
-      "transcript_path", "tools"};
+      "tools"};
   if (const auto problem = unknown_key(document, kTopLevel, "config")) return fail(*problem);
 
   Config config;
@@ -416,10 +416,6 @@ std::expected<Config, ConfigError> load_config(const std::filesystem::path& path
     if (!std::filesystem::is_directory(config.cwd, code)) {
       return fail("cwd is not a directory: " + config.cwd.string());
     }
-  }
-  if (document.contains("transcript_path")) {
-    // Runs are the harness's own output, so a relative path belongs to the home.
-    config.transcript_path = resolve(config.home, document["transcript_path"]);
   }
 
   const auto budget = document.value("budget", nlohmann::json::object());

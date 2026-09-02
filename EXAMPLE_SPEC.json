@@ -37,7 +37,6 @@
     "wall_clock_seconds": 900,
     "max_turns": 40
   },
-  "transcript_path": "runs/latest.jsonl",
   "tools": [
     {
       "name": "postgres_query",

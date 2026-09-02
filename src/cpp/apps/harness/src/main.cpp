@@ -66,9 +66,7 @@ int main(int argc, char** argv) {
             << (config->budget.max_turns > 0 ? std::to_string(config->budget.max_turns) + " turns"
                                              : std::string("turns unlimited"))
             << (config->budget.usd > 0.0 ? ", $" + std::to_string(config->budget.usd) : "") << '\n'
-            << "transcript    "
-            << (config->transcript_path.empty() ? "(none)" : config->transcript_path.string())
-            << '\n'
+            << "runs          " << config->runs_dir().string() << '\n'
             << "tools\n";
   for (const Harness::ToolSpec& tool : config->tools) {
     std::cout << "  " << tool.name << "  ";

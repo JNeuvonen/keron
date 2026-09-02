@@ -218,6 +218,11 @@ void unknown_fields_are_rejected() {
   rejects("bad_effort", base_config(script_tool("a", "echo_tool.py"), ",\"effort\":\"turbo\""),
           "an unknown effort level is rejected");
 
+  // Runs go under the home; there is no field for redirecting them.
+  rejects("transcript_path_is_gone",
+          base_config(script_tool("a", "echo_tool.py"), ",\"transcript_path\":\"x.jsonl\""),
+          "a config still declaring transcript_path is rejected, not quietly ignored");
+
   // Hooks were removed. Because unknown fields are rejected, a config that still
   // declares them fails loudly instead of silently doing nothing.
   rejects("hooks_are_gone",
