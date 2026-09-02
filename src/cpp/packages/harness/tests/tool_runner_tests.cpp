@@ -114,19 +114,18 @@ void the_environment_allowlist_bites() {
 }
 
 // cwd was parsed and unused for a while; this is the check that it is applied.
-void tools_run_in_the_configured_root() {
-  Config config = load();
-  const ToolRunner inherited{config};
-  const ToolInvocation here = inherited.run(*config.find_tool("where"), "{}");
-  check::expect(here.ok, "the probe ran with no cwd set");
+void tools_run_in_the_home() {
+  const Config config = load();
+  const ToolRunner runner{config};
+  const ToolInvocation result = runner.run(*config.find_tool("where"), "{}");
 
-  config.cwd = "/tmp";
-  const ToolRunner rooted{config};
-  const ToolInvocation there = rooted.run(*config.find_tool("where"), "{}");
-  check::expect(there.ok, "and again with one");
-  check::expect(there.output.find("/tmp") != std::string::npos,
-                "the child actually started in the configured root");
-  check::expect(there.output != here.output, "which is not where it started before");
+  check::expect(result.ok, "the probe ran");
+  const auto home = std::filesystem::canonical(config.home).string();
+  check::expect(result.output.find(home) != std::string::npos,
+                "the child started in the home, not where the harness was launched");
+  check::expect(result.output.find(std::filesystem::current_path().string()) == std::string::npos ||
+                    std::filesystem::current_path().string() == home,
+                "which is a different directory from ours");
 }
 
 }  // namespace
@@ -144,6 +143,6 @@ int main() {
   a_hung_tool_is_killed();
   runaway_output_is_capped();
   the_environment_allowlist_bites();
-  tools_run_in_the_configured_root();
+  tools_run_in_the_home();
   return check::report("tool_runner");
 }

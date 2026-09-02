@@ -102,9 +102,13 @@ struct Config {
   // Tried in order: the first is preferred, the rest are what a run falls back to.
   std::vector<ModelEndpoint> models;
 
-  // Everything the harness owns on disk: prompts, runs, logs. Set by --home or
-  // HARNESS_HOME, never by the config — a config gets committed, and a home is a
-  // property of the machine it runs on, not of the run.
+  // Everything for one installation: prompts, runs, and the directory tools work
+  // in. Set by --home or HARNESS_HOME, never by the config — a config gets
+  // committed, and a home is a property of the machine it runs on, not of the run.
+  //
+  // One home per customer is the intended shape, which is also why it is the
+  // tools' working directory: whatever a tool writes relatively lands inside that
+  // customer's directory rather than wherever the scheduler happened to start us.
   std::filesystem::path home;
 
   std::string system_prompt_name;  // a file inside the prompt library
@@ -123,13 +127,6 @@ struct Config {
   // A tool still has to list a name in its own `env` to receive it. The per-tool
   // list stays the single place that answers what a tool can see.
   std::map<std::string, std::string> env;
-
-  // The root tools work in. Absolute, always: a run config is generated per work
-  // slice and often written to a temp directory, where a relative "." would
-  // quietly mean that temp directory rather than anything useful.
-  //
-  // Unset means tools inherit the harness's own working directory.
-  std::filesystem::path cwd;
 
   Budget budget;
   std::vector<ToolSpec> tools;

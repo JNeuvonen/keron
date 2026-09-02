@@ -85,10 +85,9 @@ ToolInvocation ToolRunner::run(const ToolSpec& tool, std::string_view input_json
     // Its own process group, so a tool that shells out cannot leave orphans
     // holding connections when we time out.
     ::setpgid(0, 0);
-    // Relative paths behave the same at validation time and at run time.
-    if (!config_.cwd.empty()) {
-      if (::chdir(config_.cwd.c_str()) != 0) ::_exit(126);
-    }
+    // Tools work inside the home, so anything one writes relatively lands in this
+    // installation's directory rather than wherever the harness was started.
+    if (::chdir(config_.home.c_str()) != 0) ::_exit(126);
     ::dup2(in.read_end, STDIN_FILENO);
     ::dup2(out.write_end, STDOUT_FILENO);
     ::dup2(err.write_end, STDERR_FILENO);

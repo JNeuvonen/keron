@@ -357,7 +357,7 @@ std::expected<Config, ConfigError> load_config(const std::filesystem::path& path
 
   static const std::set<std::string> kTopLevel{
       "models", "system_prompt",
-      "system_prompt_append", "executables", "env", "cwd", "budget", "max_turns",
+      "system_prompt_append", "executables", "env", "budget", "max_turns",
       "tools"};
   if (const auto problem = unknown_key(document, kTopLevel, "config")) return fail(*problem);
 
@@ -408,13 +408,14 @@ std::expected<Config, ConfigError> load_config(const std::filesystem::path& path
     }
   }
 
-  if (document.contains("cwd")) {
-    config.cwd = std::filesystem::path(document["cwd"].get<std::string>());
-    if (!config.cwd.is_absolute()) {
-      return fail("cwd must be an absolute path, not '" + config.cwd.string() + "'");
-    }
-    if (!std::filesystem::is_directory(config.cwd, code)) {
-      return fail("cwd is not a directory: " + config.cwd.string());
+  if (document.contains("env")) {
+    if (!document["env"].is_object()) return fail("env must be an object of name to value");
+    for (const auto& [name, value] : document["env"].items()) {
+      if (!is_valid_environment_name(name)) {
+        return fail("env name must be [A-Za-z_][A-Za-z0-9_]*: '" + name + "'");
+      }
+      if (!value.is_string()) return fail("env value for '" + name + "' must be a string");
+      config.env.emplace(name, value.get<std::string>());
     }
   }
 

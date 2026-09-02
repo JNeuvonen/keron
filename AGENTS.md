@@ -101,7 +101,9 @@ responses and real Python tool scripts, with no network.
 ## Home
 
 Prompts, runs and logs live in one directory — `--home`, else `HARNESS_HOME`,
-else `~/.harness` — with `prompts_library/` and `runs/` inside it. The repo ships
+else `~/.harness` — with `prompts_library/` and `runs/` inside it. It is also the
+working directory tools run in, so one home per customer keeps everything that
+run touches in one place. The repo ships
 a working one:
 
 ```bash

@@ -30,7 +30,6 @@
       ]
     }
   },
-  "cwd": "/tmp",
   "budget": {
     "tokens": 200000,
     "usd": 2.5,

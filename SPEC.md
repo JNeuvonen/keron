@@ -37,7 +37,6 @@ Relative paths resolve against the directory holding the config file.
 | `system_prompt_append` | string \| null | no | live | Appended to the prompt. Lets many runs share one file. |
 | `executables` | object | when a tool runs something | live | Named programs. See below. |
 | `env` | object | no | live | Values handed to tools that ask for them. See below. |
-| `cwd` | path | no | live | Absolute root tools work in. Omit to inherit the harness's own. |
 | `budget.tokens` | int | yes | live | Checked before the call that would spend them. |
 | `budget.usd` | number | no | parsed | The unit that actually matters; needs a price table to enforce. |
 | `budget.wall_clock_seconds` | int | yes | live | |
@@ -46,21 +45,6 @@ Relative paths resolve against the directory holding the config file.
 
 **Status** — `live` means the loop uses it today; `parsed` means it is validated
 and available but nothing consumes it yet, because the provider is not wired.
-
-### `cwd`
-
-The root tools work in, and **absolute or absent, never relative**. A run config
-is generated per work slice and often written to a temp directory, where a
-relative `"."` would quietly mean that temp directory rather than the workspace.
-
-Absolute paths do make a config machine-specific — which is the opposite of the
-rule for the harness home. The difference is that a home is a property of the
-machine and a config is shared, whereas a working root belongs to one run and its
-config is generated, not committed. The shipped example uses `/tmp` only so it
-runs anywhere.
-
-Script paths in `exec` are resolved to absolute at load, so `cwd` does not affect
-which files a tool runs — only where it works.
 
 ## The harness home
 
@@ -71,6 +55,12 @@ Everything the harness owns on disk lives in one directory:
 ├── prompts_library/     every prompt a run or a subagent may name
 └── runs/                transcripts
 ```
+
+**Tools run with the home as their working directory.** One home per customer is
+the intended shape, so whatever a tool writes relatively lands inside that
+customer's directory rather than wherever the scheduler happened to start the
+harness. There is no config field for it, for the same reason there is none for
+the home itself.
 
 It comes from `--home`, else `HARNESS_HOME`, else `~/.harness`. **Never from the
 config** — a config gets committed and shared, and a home is a property of the

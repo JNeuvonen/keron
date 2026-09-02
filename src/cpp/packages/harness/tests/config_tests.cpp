@@ -218,6 +218,11 @@ void unknown_fields_are_rejected() {
   rejects("bad_effort", base_config(script_tool("a", "echo_tool.py"), ",\"effort\":\"turbo\""),
           "an unknown effort level is rejected");
 
+  // Tools work in the home, so there is no field for it either.
+  rejects("cwd_is_gone",
+          base_config(script_tool("a", "echo_tool.py"), ",\"cwd\":\"/tmp\""),
+          "a config still declaring cwd is rejected, not quietly ignored");
+
   // Runs go under the home; there is no field for redirecting them.
   rejects("transcript_path_is_gone",
           base_config(script_tool("a", "echo_tool.py"), ",\"transcript_path\":\"x.jsonl\""),
@@ -480,29 +485,6 @@ void the_home_is_not_a_config_field() {
   }
 }
 
-// The root tools work in is absolute or absent. A generated config is often
-// written to a temp directory, where "." would mean that temp directory.
-void the_working_root_is_absolute() {
-  const auto relative = load_config_in_home(write_variant(
-      "relative_cwd", base_config(script_tool("a", "echo_tool.py"), ",\"cwd\":\".\"")));
-  check::expect(!relative.has_value(), "a relative cwd is rejected");
-
-  const auto missing = load_config_in_home(write_variant(
-      "missing_cwd",
-      base_config(script_tool("a", "echo_tool.py"), ",\"cwd\":\"/nonexistent/root\"")));
-  check::expect(!missing.has_value(), "an absolute cwd that is not there is rejected");
-
-  const auto absolute = load_config_in_home(write_variant(
-      "absolute_cwd", base_config(script_tool("a", "echo_tool.py"), ",\"cwd\":\"/tmp\"")));
-  check::expect(absolute.has_value(), "an absolute directory is accepted");
-  if (absolute) check::expect_eq(absolute->cwd.string(), std::string("/tmp"), "verbatim");
-
-  const auto absent = load_config_in_home(write_variant(
-      "no_cwd", base_config(script_tool("a", "echo_tool.py"))));
-  check::expect(absent.has_value(), "and omitting it is fine");
-  if (absent) check::expect(absent->cwd.empty(), "tools then inherit ours");
-}
-
 }  // namespace
 
 int main() {
@@ -526,7 +508,6 @@ int main() {
   environment_declarations_are_checked();
   prompts_are_contained_in_the_library();
   the_home_is_not_a_config_field();
-  the_working_root_is_absolute();
   a_broken_config_never_starts();
   a_broken_interpreter_never_starts();
   return check::report("config");
