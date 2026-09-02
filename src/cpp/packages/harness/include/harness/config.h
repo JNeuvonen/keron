@@ -102,8 +102,14 @@ struct Config {
   // Tried in order: the first is preferred, the rest are what a run falls back to.
   std::vector<ModelEndpoint> models;
 
-  std::filesystem::path system_prompt_file;
-  std::string system_prompt;  // resolved contents, with any append applied
+  // The directory every prompt lives in. A run names a prompt inside it rather
+  // than giving a path, and a name that resolves outside the library is
+  // rejected — so nothing here, and no subagent definition later, can reach an
+  // arbitrary file.
+  std::filesystem::path prompt_library;
+
+  std::string system_prompt_name;  // a file inside the library
+  std::string system_prompt;       // its contents, with any append applied
 
   // Every program any tool may run. All of them are validated at load, whether
   // referenced or not: a stale entry pointing at a missing binary is a config
@@ -134,6 +140,13 @@ struct Config {
 
   // Whether any declared tool can end the run.
   bool has_terminating_tool() const;
+
+  // Absolute path for a prompt inside the library, or empty when the name is
+  // missing or escapes it.
+  std::filesystem::path prompt_path(std::string_view name) const;
+
+  // Every prompt the library holds, for a subagent to be checked against later.
+  std::vector<std::string> available_prompts() const;
 
   // The value a tool would receive for `name`: the config's value if it declares
   // one, otherwise the harness's own environment. Nullopt when neither has it.

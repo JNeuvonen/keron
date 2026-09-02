@@ -33,7 +33,8 @@ Relative paths resolve against the directory holding the config file.
 | Field | Type | Required | Status | Notes |
 |---|---|---|---|---|
 | `models` | object[] | yes | live | Endpoints, tried in order. See below. |
-| `system_prompt_file` | path | yes | live | Read at load; must be non-empty. |
+| `prompt_library` | path | yes | live | Directory holding every prompt. See below. |
+| `system_prompt` | string | yes | live | A file inside the library. |
 | `system_prompt_append` | string \| null | no | live | Appended to the prompt. Lets many runs share one file. |
 | `executables` | object | when a tool runs something | live | Named programs. See below. |
 | `env` | object | no | live | Values handed to tools that ask for them. See below. |
@@ -47,6 +48,22 @@ Relative paths resolve against the directory holding the config file.
 
 **Status** — `live` means the loop uses it today; `parsed` means it is validated
 and available but nothing consumes it yet, because the provider is not wired.
+
+### `prompt_library`
+
+```json
+"prompt_library": "prompts",
+"system_prompt": "close.md"
+```
+
+Every prompt lives in one directory and is named rather than pathed. A name that
+resolves **outside** the library is rejected, checked on the canonical path so
+`../` cannot walk out — so neither a config nor, later, a subagent definition can
+read an arbitrary file.
+
+That matters more as soon as subagents exist: each names its own prompt, they all
+resolve against the same root, and the set a run could possibly load is exactly
+the contents of one directory.
 
 ### `models`
 

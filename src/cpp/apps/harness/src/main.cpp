@@ -26,6 +26,15 @@ int main(int argc, char** argv) {
     return 2;
   }
 
+  const std::vector<std::string> prompts = config->available_prompts();
+  if (prompts.size() > 1) {
+    std::cout << "library       ";
+    for (std::size_t index = 0; index < prompts.size(); ++index) {
+      std::cout << (index == 0 ? "" : ", ") << prompts[index];
+    }
+    std::cout << '\n';
+  }
+
   if (!config->executables.empty()) {
     std::cout << "executables\n";
     for (const auto& [name, executable] : config->executables) {
@@ -43,7 +52,8 @@ int main(int argc, char** argv) {
     std::cout << '\n';
   }
   std::cout
-            << "prompt        " << config->system_prompt_file.string() << " ("
+            << "prompts       " << config->prompt_library.string() << '\n'
+            << "system        " << config->system_prompt_name << " ("
             << config->system_prompt.size() << " bytes)\n"
             << "budget        " << config->budget.tokens << " tokens, "
             << config->budget.wall_clock_seconds << "s, "

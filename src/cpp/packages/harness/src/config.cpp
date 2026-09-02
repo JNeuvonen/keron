@@ -289,6 +289,32 @@ const ToolSpec* Config::find_tool(std::string_view name) const {
   return found == tools.end() ? nullptr : &*found;
 }
 
+std::filesystem::path Config::prompt_path(std::string_view name) const {
+  if (name.empty() || prompt_library.empty()) return {};
+
+  std::error_code code;
+  const auto root = std::filesystem::canonical(prompt_library, code);
+  if (code) return {};
+  const auto candidate = std::filesystem::weakly_canonical(root / name, code);
+  if (code) return {};
+
+  // Containment, checked on the canonical path so that "../" cannot walk out.
+  const std::string root_text = root.string() + std::filesystem::path::preferred_separator;
+  if (!candidate.string().starts_with(root_text)) return {};
+  if (!std::filesystem::is_regular_file(candidate, code)) return {};
+  return candidate;
+}
+
+std::vector<std::string> Config::available_prompts() const {
+  std::vector<std::string> names;
+  std::error_code code;
+  for (const auto& entry : std::filesystem::directory_iterator(prompt_library, code)) {
+    if (entry.is_regular_file(code)) names.push_back(entry.path().filename().string());
+  }
+  std::sort(names.begin(), names.end());
+  return names;
+}
+
 std::optional<std::string> Config::environment_value(const std::string& name) const {
   const auto declared = env.find(name);
   if (declared != env.end()) return declared->second;
@@ -321,7 +347,7 @@ std::expected<Config, ConfigError> load_config(const std::filesystem::path& path
   if (!document.is_object()) return fail("config must be a JSON object");
 
   static const std::set<std::string> kTopLevel{
-      "models", "system_prompt_file",
+      "models", "prompt_library", "system_prompt",
       "system_prompt_append", "executables", "env", "cwd", "budget", "max_turns",
       "transcript_path", "tools"};
   if (const auto problem = unknown_key(document, kTopLevel, "config")) return fail(*problem);
@@ -329,17 +355,32 @@ std::expected<Config, ConfigError> load_config(const std::filesystem::path& path
   Config config;
   config.base_dir = std::filesystem::absolute(path).parent_path();
 
-  const std::string prompt_file = document.value("system_prompt_file", "");
-  if (prompt_file.empty()) return fail("system_prompt_file is required");
-  config.system_prompt_file = resolve(config.base_dir, prompt_file);
+  const std::string library = document.value("prompt_library", "");
+  if (library.empty()) return fail("prompt_library is required");
+  config.prompt_library = resolve(config.base_dir, library);
+  std::error_code code;
+  if (!std::filesystem::is_directory(config.prompt_library, code)) {
+    return fail("prompt_library is not a directory: " + config.prompt_library.string());
+  }
+
+  config.system_prompt_name = document.value("system_prompt", "");
+  if (config.system_prompt_name.empty()) {
+    return fail("system_prompt is required: the name of a file in the prompt library");
+  }
+  const auto prompt_file = config.prompt_path(config.system_prompt_name);
+  if (prompt_file.empty()) {
+    return fail("system_prompt '" + config.system_prompt_name +
+                "' does not resolve inside the prompt library");
+  }
   {
-    std::ifstream prompt(config.system_prompt_file);
-    if (!prompt) return fail("cannot read system_prompt_file: " + config.system_prompt_file.string());
+    std::ifstream prompt(prompt_file);
+    if (!prompt) return fail("cannot read prompt: " + prompt_file.string());
     std::ostringstream buffer;
     buffer << prompt.rdbuf();
     config.system_prompt = buffer.str();
   }
-  if (config.system_prompt.empty()) return fail("system_prompt_file is empty");
+  if (config.system_prompt.empty()) return fail("prompt is empty: " + prompt_file.string());
+
   if (document.contains("system_prompt_append") && !document["system_prompt_append"].is_null()) {
     const std::string append = document["system_prompt_append"].get<std::string>();
     if (!append.empty()) config.system_prompt += "\n\n" + append;

@@ -19,7 +19,8 @@
       "api_key_env": "LOCAL_LLM_KEY"
     }
   ],
-  "system_prompt_file": "examples/prompts/close.md",
+  "prompt_library": "examples/prompts",
+  "system_prompt": "close.md",
   "system_prompt_append": null,
   "executables": {
     "python": {

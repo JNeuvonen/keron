@@ -7,7 +7,8 @@
       "api_key_env": "HARNESS_TEST_KEY"
     }
   ],
-  "system_prompt_file": "system_prompt.md",
+  "prompt_library": ".",
+  "system_prompt": "system_prompt.md",
   "executables": {
     "python": {
       "path": "/usr/bin/python3",
