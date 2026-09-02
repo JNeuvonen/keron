@@ -32,6 +32,9 @@ Because the harness only ever executes what the config names, **safety is the
 tool's job**. A read-only SQL tool is read-only because its DSN says so, not
 because the harness checked.
 
+Design provenance — what was taken from the Claude Agent SDK and what was
+deliberately left — is in [PRIOR_ART.md](PRIOR_ART.md).
+
 ## What stays out
 
 Prompts, tool implementations, orchestration, storage, tenancy, retry policy

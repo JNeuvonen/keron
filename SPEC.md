@@ -111,6 +111,9 @@ someone's behalf, with the harness never learning why that matters.
 
 ## Deliberately absent
 
+The full take/leave reasoning against the Claude Agent SDK's surface is in
+[PRIOR_ART.md](PRIOR_ART.md).
+
 No built-in tools. Claude Code ships Bash, Read, Edit and Glob and needs
 `permission_mode` and allow/deny rules to make them safe; every tool here is
 consumer-declared and narrow by construction, so that apparatus solves a problem
