@@ -90,6 +90,7 @@ void runaway_output_is_capped() {
 // A credential meant for one tool must be absent from another, not merely unused.
 void the_environment_allowlist_bites() {
   ::setenv("HARNESS_TEST_ALLOWED", "visible", 1);
+  ::setenv("HARNESS_TEST_KEY", "not-a-real-key", 1);
   ::setenv("HARNESS_TEST_SECRET", "should-not-leak", 1);
 
   const Config config = load();
@@ -112,6 +113,7 @@ int main() {
   // The fixture declares this on one of its tools, and a config may only declare
   // variables that resolve, so set it the way a scheduler would.
   ::setenv("HARNESS_TEST_ALLOWED", "visible", 1);
+  ::setenv("HARNESS_TEST_KEY", "not-a-real-key", 1);
 
   a_tool_round_trips_json();
   noise_on_stderr_is_harmless();

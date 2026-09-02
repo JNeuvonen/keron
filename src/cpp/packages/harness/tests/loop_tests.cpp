@@ -180,6 +180,7 @@ int main() {
   // The fixture declares this on one of its tools, and a config may only declare
   // variables that resolve, so set it the way a scheduler would.
   ::setenv("HARNESS_TEST_ALLOWED", "visible", 1);
+  ::setenv("HARNESS_TEST_KEY", "not-a-real-key", 1);
 
   a_tool_call_runs_and_the_result_comes_back();
   a_signal_tool_stops_the_run();

@@ -84,6 +84,55 @@ bool is_valid_environment_name(std::string_view name) {
   });
 }
 
+std::expected<ModelEndpoint, std::string> parse_model(const nlohmann::json& entry) {
+  if (!entry.is_object()) return std::unexpected(std::string("each model must be an object"));
+
+  static const std::set<std::string> kKeys{"id", "base_url", "wire_model_id",
+                                           "api_key_env", "headers", "params"};
+  if (const auto problem = unknown_key(entry, kKeys, "model")) return std::unexpected(*problem);
+
+  ModelEndpoint model;
+  try {
+    model.id = entry.value("id", "");
+    model.base_url = entry.value("base_url", "");
+    model.wire_model_id = entry.value("wire_model_id", "");
+    model.api_key_env = entry.value("api_key_env", "");
+    if (entry.contains("headers")) {
+      model.headers = entry["headers"].get<std::map<std::string, std::string>>();
+    }
+    model.params = entry.value("params", nlohmann::json::object());
+  } catch (const nlohmann::json::exception& error) {
+    return std::unexpected(std::string("model '") + model.id + "': " + error.what());
+  }
+  return model;
+}
+
+std::optional<std::string> validate_model(const ModelEndpoint& model, const Config& config) {
+  if (model.id.empty()) return "every model needs an id";
+  const std::string where = "model '" + model.id + "'";
+
+  if (model.base_url.empty()) return where + " needs a base_url";
+  if (!model.base_url.starts_with("http://") && !model.base_url.starts_with("https://")) {
+    return where + " base_url must start with http:// or https://: " + model.base_url;
+  }
+  if (model.wire_model_id.empty()) {
+    return where + " needs a wire_model_id, the name this endpoint knows it by";
+  }
+  if (!model.params.is_object()) return where + " params must be an object";
+
+  if (model.api_key_env.empty()) return where + " needs an api_key_env";
+  if (!is_valid_environment_name(model.api_key_env)) {
+    return where + " api_key_env must be [A-Za-z_][A-Za-z0-9_]*: '" + model.api_key_env + "'";
+  }
+  // Same rule as a tool's environment: a credential that resolves nowhere is a
+  // failed request at turn one rather than a failed load.
+  if (!config.environment_value(model.api_key_env)) {
+    return where + " api_key_env '" + model.api_key_env + "' is set neither in the config's env " +
+           "nor in this process";
+  }
+  return std::nullopt;
+}
+
 std::expected<std::map<std::string, Executable>, std::string> parse_executables(
     const nlohmann::json& document, const std::filesystem::path& base_dir) {
   std::map<std::string, Executable> executables;
@@ -272,31 +321,13 @@ std::expected<Config, ConfigError> load_config(const std::filesystem::path& path
   if (!document.is_object()) return fail("config must be a JSON object");
 
   static const std::set<std::string> kTopLevel{
-      "models", "effort", "betas", "system_prompt_file",
+      "models", "system_prompt_file",
       "system_prompt_append", "executables", "env", "cwd", "budget", "max_turns",
       "transcript_path", "tools"};
   if (const auto problem = unknown_key(document, kTopLevel, "config")) return fail(*problem);
 
   Config config;
   config.base_dir = std::filesystem::absolute(path).parent_path();
-
-  if (!document.contains("models") || !document["models"].is_array()) {
-    return fail("models must be an array, most preferred first");
-  }
-  config.models = document["models"].get<std::vector<std::string>>();
-  if (config.models.empty()) return fail("models needs at least one entry");
-  std::set<std::string> seen_models;
-  for (const std::string& model : config.models) {
-    if (model.empty()) return fail("models contains an empty entry");
-    // Falling back to the model that just failed is not a fallback.
-    if (!seen_models.insert(model).second) return fail("models repeats '" + model + "'");
-  }
-
-  config.effort = document.value("effort", "");
-  if (!config.effort.empty() && kEffortLevels.count(config.effort) == 0) {
-    return fail("effort must be one of low, medium, high, xhigh, max; got '" + config.effort + "'");
-  }
-  if (document.contains("betas")) config.betas = document["betas"].get<std::vector<std::string>>();
 
   const std::string prompt_file = document.value("system_prompt_file", "");
   if (prompt_file.empty()) return fail("system_prompt_file is required");
@@ -348,6 +379,19 @@ std::expected<Config, ConfigError> load_config(const std::filesystem::path& path
     return fail("tools must be an array");
   }
   if (document["tools"].empty()) return fail("at least one tool is required");
+
+  if (!document.contains("models") || !document["models"].is_array()) {
+    return fail("models must be an array of endpoints, most preferred first");
+  }
+  if (document["models"].empty()) return fail("models needs at least one endpoint");
+  std::set<std::string> model_ids;
+  for (const auto& entry : document["models"]) {
+    auto model = parse_model(entry);
+    if (!model) return fail(model.error());
+    if (const auto problem = validate_model(*model, config)) return fail(*problem);
+    if (!model_ids.insert(model->id).second) return fail("models repeats id '" + model->id + "'");
+    config.models.push_back(std::move(*model));
+  }
 
   auto executables = parse_executables(document, config.base_dir);
   if (!executables) return fail(executables.error());

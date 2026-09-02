@@ -32,9 +32,7 @@ Relative paths resolve against the directory holding the config file.
 
 | Field | Type | Required | Status | Notes |
 |---|---|---|---|---|
-| `models` | string[] | yes | live | Tried in order; the first is preferred, the rest are fallbacks. No repeats. |
-| `effort` | enum | no | parsed | `low` `medium` `high` `xhigh` `max`. Empty leaves the API default. |
-| `betas` | string[] | no | parsed | Beta headers, e.g. `compact-2026-01-12` for compaction. |
+| `models` | object[] | yes | live | Endpoints, tried in order. See below. |
 | `system_prompt_file` | path | yes | live | Read at load; must be non-empty. |
 | `system_prompt_append` | string \| null | no | live | Appended to the prompt. Lets many runs share one file. |
 | `executables` | object | when a tool runs something | live | Named programs. See below. |
@@ -49,6 +47,40 @@ Relative paths resolve against the directory holding the config file.
 
 **Status** — `live` means the loop uses it today; `parsed` means it is validated
 and available but nothing consumes it yet, because the provider is not wired.
+
+### `models`
+
+Endpoints speaking the **OpenAI chat-completions** wire format, tried in order.
+Anything that speaks it works: a hosted provider, a compatibility endpoint, or a
+local server.
+
+```json
+"models": [
+  { "id": "opus",
+    "base_url": "https://api.anthropic.com/v1",
+    "wire_model_id": "claude-opus-5",
+    "api_key_env": "ANTHROPIC_API_KEY",
+    "headers": { "anthropic-beta": "compact-2026-01-12" },
+    "params": { "reasoning_effort": "high" } },
+  { "id": "local",
+    "base_url": "http://localhost:8000/v1",
+    "wire_model_id": "qwen3-coder",
+    "api_key_env": "LOCAL_LLM_KEY" }
+]
+```
+
+A model is not a name — it is a URL, a credential, and whatever that endpoint
+calls the model. `id` is ours and is what a transcript records; `wire_model_id`
+is what goes on the wire, so the same model behind two providers stays two
+entries with one name each.
+
+`headers` is merged into every request to that endpoint and `params` into the
+request body. That is where anything provider-specific goes — a beta header,
+`reasoning_effort`, `temperature` — so the harness needs no field per vendor and
+no top-level `effort` or `betas`.
+
+`api_key_env` **names the variable holding the key, never the key.** It must
+resolve, by the same rule as a tool's environment.
 
 ### `executables`
 

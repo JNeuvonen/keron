@@ -14,6 +14,31 @@
 
 namespace Harness {
 
+// One endpoint the harness may talk to, speaking the OpenAI chat-completions
+// wire format. Anything that speaks it works: a hosted provider, a compatibility
+// endpoint, or a local server.
+//
+// A model is not a name — it is a URL, a credential, and what that endpoint
+// happens to call the model. Carrying only a string forces every one of those
+// into the binary.
+struct ModelEndpoint {
+  std::string id;             // our name for it; what a transcript records
+  std::string base_url;       // e.g. https://api.openai.com/v1
+  std::string wire_model_id;  // what the endpoint calls it, sent as "model"
+
+  // The variable holding the key, never the key. A config gets logged, committed
+  // and diffed; the same rule as tool credentials.
+  std::string api_key_env;
+
+  // Sent with every request to this endpoint. Where a provider-specific header
+  // goes, so the harness needs no field per vendor.
+  std::map<std::string, std::string> headers;
+
+  // Merged into the request body. Where reasoning_effort, temperature or any
+  // other provider knob goes, for the same reason.
+  nlohmann::json params;
+};
+
 // A program a tool may run, declared once and referred to by name.
 //
 // There is deliberately no PATH lookup anywhere: PATH is how a tool silently
@@ -74,14 +99,8 @@ struct Budget {
 };
 
 struct Config {
-  // Tried in order. The first is the model a run uses; the rest are what it falls
-  // back to when one is unavailable. An ordered list says that more plainly than
-  // a model plus a fallback_model, and does not stop at one fallback.
-  std::vector<std::string> models;
-
-  // low | medium | high | xhigh | max. Empty leaves the API default.
-  std::string effort;
-  std::vector<std::string> betas;
+  // Tried in order: the first is preferred, the rest are what a run falls back to.
+  std::vector<ModelEndpoint> models;
 
   std::filesystem::path system_prompt_file;
   std::string system_prompt;  // resolved contents, with any append applied
@@ -109,9 +128,8 @@ struct Config {
   std::filesystem::path base_dir;  // relative paths resolve against the config file
 
   const ToolSpec* find_tool(std::string_view name) const;
-  const std::string& primary_model() const {
-    static const std::string kNone;
-    return models.empty() ? kNone : models.front();
+  const ModelEndpoint* primary_model() const {
+    return models.empty() ? nullptr : &models.front();
   }
 
   // Whether any declared tool can end the run.

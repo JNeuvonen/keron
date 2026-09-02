@@ -1,6 +1,11 @@
 {
   "models": [
-    "test-model"
+    {
+      "id": "test",
+      "base_url": "http://localhost:1/v1",
+      "wire_model_id": "test-model",
+      "api_key_env": "HARNESS_TEST_KEY"
+    }
   ],
   "system_prompt_file": "system_prompt.md",
   "executables": {

@@ -12,6 +12,11 @@ namespace {
 
 std::filesystem::path fixtures() { return std::filesystem::path(FIXTURE_DIR); }
 
+// One endpoint, reused by every hand-built config below.
+constexpr const char* kTestModel =
+    R"({"id":"test","base_url":"http://localhost:1/v1","wire_model_id":"m",)"
+    R"("api_key_env":"HARNESS_TEST_KEY"})";
+
 // Writes a variant of the fixture config into a temp dir that still points at the
 // fixture scripts, so each case changes exactly one thing.
 std::filesystem::path write_variant(const std::string& name, const std::string& body) {
@@ -23,7 +28,7 @@ std::filesystem::path write_variant(const std::string& name, const std::string& 
 }
 
 std::string base_config(const std::string& tools, const std::string& extra = "") {
-  return std::string("{\"models\":[\"m\"],\"system_prompt_file\":\"") +
+  return std::string("{\"models\":[" + std::string(kTestModel) + "],\"system_prompt_file\":\"") +
          (fixtures() / "system_prompt.md").string() +
          "\",\"executables\":{\"python\":\"" + PYTHON_PATH +
          "\"},\"max_turns\":5,\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10}" +
@@ -42,7 +47,11 @@ void the_fixture_config_loads() {
     check::expect(false, "error: " + config.error().message);
     return;
   }
-  check::expect_eq(config->primary_model(), std::string("test-model"), "model");
+  check::expect(config->primary_model() != nullptr, "an endpoint resolved");
+  if (config->primary_model() != nullptr) {
+    check::expect_eq(config->primary_model()->wire_model_id, std::string("test-model"),
+                     "the wire id is what goes on the wire");
+  }
   check::expect_eq(config->tools.size(), std::size_t{8}, "all tools parsed");
   check::expect(!config->system_prompt.empty(), "the prompt file was read, not just located");
 
@@ -100,7 +109,7 @@ void a_broken_config_never_starts() {
           base_config("{\"name\":\"a\",\"description\":\"d\",\"exec\":[\"/nope/missing\"]}"),
           "an exec target that is not executable is rejected");
   rejects("zero_budget",
-          std::string("{\"models\":[\"m\"],\"system_prompt_file\":\"") +
+          std::string("{\"models\":[" + std::string(kTestModel) + "],\"system_prompt_file\":\"") +
               (fixtures() / "system_prompt.md").string() +
               "\",\"max_turns\":5,\"budget\":{\"tokens\":0,\"wall_clock_seconds\":10},\"tools\":[" +
               "{\"name\":\"a\",\"description\":\"d\"}]}",
@@ -111,7 +120,7 @@ void a_broken_config_never_starts() {
 void a_broken_interpreter_never_starts() {
   const auto missing = load_config(write_variant(
       "no_python",
-      std::string("{\"models\":[\"m\"],\"system_prompt_file\":\"") +
+      std::string("{\"models\":[" + std::string(kTestModel) + "],\"system_prompt_file\":\"") +
           (fixtures() / "system_prompt.md").string() +
           "\",\"python\":\"/nonexistent/python\",\"max_turns\":5," +
           "\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},\"tools\":[" +
@@ -122,7 +131,7 @@ void a_broken_interpreter_never_starts() {
   // succeeds by accident, so use something that will not.
   const auto not_python = load_config(write_variant(
       "false_python",
-      std::string("{\"models\":[\"m\"],\"system_prompt_file\":\"") +
+      std::string("{\"models\":[" + std::string(kTestModel) + "],\"system_prompt_file\":\"") +
           (fixtures() / "system_prompt.md").string() +
           "\",\"python\":\"/bin/false\",\"max_turns\":5," +
           "\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},\"tools\":[" +
@@ -131,7 +140,7 @@ void a_broken_interpreter_never_starts() {
 
   const auto omitted = load_config(write_variant(
       "python_omitted",
-      std::string("{\"models\":[\"m\"],\"system_prompt_file\":\"") +
+      std::string("{\"models\":[" + std::string(kTestModel) + "],\"system_prompt_file\":\"") +
           (fixtures() / "system_prompt.md").string() +
           "\",\"max_turns\":5,\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},\"tools\":[" +
           script_tool("a", "echo_tool.py") + "]}"));
@@ -140,7 +149,7 @@ void a_broken_interpreter_never_starts() {
   // A config with only signal tools needs no interpreter at all.
   const auto signals_only = load_config(write_variant(
       "signals_only",
-      std::string("{\"models\":[\"m\"],\"system_prompt_file\":\"") +
+      std::string("{\"models\":[" + std::string(kTestModel) + "],\"system_prompt_file\":\"") +
           (fixtures() / "system_prompt.md").string() +
           "\",\"max_turns\":5,\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},\"tools\":[" +
           "{\"name\":\"done\",\"description\":\"d\",\"ends_loop\":true}]}"));
@@ -157,11 +166,21 @@ void the_shipped_example_spec_is_valid() {
     check::expect(false, "error: " + config.error().message);
     return;
   }
-  check::expect_eq(config->models.size(), std::size_t{2}, "two models");
-  check::expect_eq(config->primary_model(), std::string("claude-opus-5"), "the preferred one");
-  check::expect_eq(config->models.back(), std::string("claude-sonnet-5"), "then the fallback");
-  check::expect_eq(config->effort, std::string("high"), "effort");
-  check::expect_eq(config->betas.size(), std::size_t{1}, "betas");
+  check::expect_eq(config->models.size(), std::size_t{2}, "two endpoints");
+  const ModelEndpoint& preferred = config->models.front();
+  check::expect_eq(preferred.id, std::string("opus"), "our name for it");
+  check::expect_eq(preferred.wire_model_id, std::string("claude-opus-5"), "its name on the wire");
+  check::expect(preferred.base_url.starts_with("https://"), "and where to reach it");
+  check::expect_eq(preferred.api_key_env, std::string("ANTHROPIC_API_KEY"),
+                   "the key is named, never inlined");
+  // Vendor specifics live in headers and params, so the harness needs no field
+  // per provider.
+  check::expect_eq(preferred.headers.at("anthropic-beta"), std::string("compact-2026-01-12"),
+                   "a provider header rides along");
+  check::expect_eq(preferred.params.value("reasoning_effort", ""), std::string("high"),
+                   "and a provider parameter");
+  check::expect_eq(config->models.back().base_url, std::string("http://localhost:8000/v1"),
+                   "a local OpenAI-compatible server is just another endpoint");
   check::expect(config->budget.usd > 2.0, "usd budget parsed");
   check::expect(config->find_tool("postgres_query")->strict, "strict survives");
   check::expect(config->find_tool("fetch_document") != nullptr, "every tool is callable");
@@ -219,7 +238,7 @@ void an_unset_turn_cap_requires_a_terminating_tool() {
   const std::string prompt = (fixtures() / "system_prompt.md").string();
   const auto with_terminator = load_config(write_variant(
       "no_cap_ok",
-      "{\"models\":[\"m\"],\"system_prompt_file\":\"" + prompt +
+      "{\"models\":[" + std::string(kTestModel) + "],\"system_prompt_file\":\"" + prompt +
           "\",\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},\"tools\":["
           "{\"name\":\"done\",\"description\":\"d\",\"ends_loop\":true}]}"));
   check::expect(with_terminator.has_value(), "no turn cap is fine when a tool can end the run");
@@ -230,7 +249,7 @@ void an_unset_turn_cap_requires_a_terminating_tool() {
 
   const auto without = load_config(write_variant(
       "no_cap_no_exit",
-      "{\"models\":[\"m\"],\"system_prompt_file\":\"" + prompt + "\",\"python\":\"" +
+      "{\"models\":[" + std::string(kTestModel) + "],\"system_prompt_file\":\"" + prompt + "\",\"python\":\"" +
           PYTHON_PATH +
           "\",\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},\"tools\":[" +
           script_tool("a", "echo_tool.py") + "]}"));
@@ -273,7 +292,7 @@ void executables_resolve_by_name_only() {
           base_config("{\"name\":\"a\",\"description\":\"d\",\"exec\":[\"ls\"]}"),
           "a real program on PATH still has to be declared");
   rejects("missing_executable",
-          std::string("{\"models\":[\"m\"],\"system_prompt_file\":\"") + prompt +
+          std::string("{\"models\":[" + std::string(kTestModel) + "],\"system_prompt_file\":\"") + prompt +
               "\",\"executables\":{\"python\":\"/nonexistent/python\"},\"max_turns\":5,"
               "\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},\"tools\":[" +
               script_tool("a", "echo_tool.py") + "]}",
@@ -281,7 +300,7 @@ void executables_resolve_by_name_only() {
   // Exists and is executable, but will not do what it is asked: this is the case
   // exists-and-executable cannot catch on its own.
   rejects("failing_check",
-          std::string("{\"models\":[\"m\"],\"system_prompt_file\":\"") + prompt +
+          std::string("{\"models\":[" + std::string(kTestModel) + "],\"system_prompt_file\":\"") + prompt +
               "\",\"executables\":{\"python\":{\"path\":\"/bin/false\","
               "\"check\":[\"-c\",\"pass\"]}},"
               "\"max_turns\":5,\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},"
@@ -291,7 +310,7 @@ void executables_resolve_by_name_only() {
   // Without a check, exists-and-executable is the whole bar.
   const auto no_check = load_config(write_variant(
       "no_check",
-      std::string("{\"models\":[\"m\"],\"system_prompt_file\":\"") + prompt +
+      std::string("{\"models\":[" + std::string(kTestModel) + "],\"system_prompt_file\":\"") + prompt +
           "\",\"executables\":{\"anything\":\"/bin/false\"},\"max_turns\":5,"
           "\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},"
           "\"tools\":[{\"name\":\"a\",\"description\":\"d\",\"exec\":[\"anything\"]}]}"));
@@ -299,7 +318,7 @@ void executables_resolve_by_name_only() {
 
   // The old surface is gone, and unknown-field rejection makes that loud.
   rejects("old_python_field",
-          std::string("{\"models\":[\"m\"],\"system_prompt_file\":\"") + prompt +
+          std::string("{\"models\":[" + std::string(kTestModel) + "],\"system_prompt_file\":\"") + prompt +
               "\",\"python\":\"" + PYTHON_PATH +
               "\",\"max_turns\":5,\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},"
               "\"tools\":[{\"name\":\"a\",\"description\":\"d\",\"ends_loop\":true}]}",
@@ -384,6 +403,9 @@ int main() {
   // these stand in for what a scheduler would set before spawning the harness.
   ::setenv("HARNESS_TEST_ALLOWED", "visible", 1);
   ::setenv("TENANT_DSN", "postgresql://example/read-only", 1);
+  ::setenv("HARNESS_TEST_KEY", "not-a-real-key", 1);
+  ::setenv("ANTHROPIC_API_KEY", "not-a-real-key", 1);
+  ::setenv("LOCAL_LLM_KEY", "not-a-real-key", 1);
 
   the_fixture_config_loads();
   the_shipped_example_spec_is_valid();

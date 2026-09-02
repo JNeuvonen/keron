@@ -34,11 +34,15 @@ int main(int argc, char** argv) {
     }
   }
 
-  std::cout << "models        ";
-  for (std::size_t index = 0; index < config->models.size(); ++index) {
-    std::cout << (index == 0 ? "" : " then ") << config->models[index];
+  std::cout << "models\n";
+  for (const Harness::ModelEndpoint& model : config->models) {
+    std::cout << "  " << model.id << "  " << model.wire_model_id << "  " << model.base_url
+              << "  key " << model.api_key_env;
+    if (!model.headers.empty()) std::cout << "  +" << model.headers.size() << " header(s)";
+    if (!model.params.empty()) std::cout << "  " << model.params.dump();
+    std::cout << '\n';
   }
-  std::cout << (config->effort.empty() ? "" : "  effort " + config->effort) << '\n'
+  std::cout
             << "prompt        " << config->system_prompt_file.string() << " ("
             << config->system_prompt.size() << " bytes)\n"
             << "budget        " << config->budget.tokens << " tokens, "

@@ -46,10 +46,24 @@ will drift; re-read before treating this as current.
 | Taken | Reason |
 |---|---|
 | `max_budget_usd` | Dollars is the unit that actually matters. We kept tokens as well. |
-| `fallback_model` | Cheap, real reliability. Kept as an ordered `models` array rather than a primary plus one fallback: the order is then the whole story, and it does not stop at one. |
-| `effort` | The first quality-for-cost lever after caching. |
-| `betas` | Compaction is not optional for long runs, and it is beta-gated. |
+| `fallback_model` | Cheap, real reliability — but reshaped. See below. |
 | `system_prompt` append | Lets many runs share one prompt file. |
+
+## Models are endpoints, not names
+
+The SDK's `model` and `fallback_model` are strings, because Claude Code talks to
+one provider. Following ronv2's `ModelEntry` instead, a model here carries
+`base_url`, `wire_model_id`, `api_key_env`, `headers` and `params`, and the list
+is ordered so the fallback chain is the array.
+
+That is what makes "any OpenAI-compatible endpoint" true rather than aspirational:
+a local server and a hosted provider are the same kind of object. It also removes
+the vendor-specific top-level fields — `effort` becomes `params.reasoning_effort`
+and `betas` becomes a `headers` entry — so the harness needs no field per
+provider.
+
+ronv2 keeps an inline `api_key` and an `api_key_file`; we take neither. A config
+gets logged, committed and diffed, so it names the variable holding the key.
 
 ## What we left, and why
 

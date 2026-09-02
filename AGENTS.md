@@ -55,7 +55,8 @@ what the loader accepts.
 
 ```json
 {
-  "models": ["claude-opus-5", "claude-sonnet-5"],
+  "models": [{ "id": "opus", "base_url": "https://api.anthropic.com/v1",
+               "wire_model_id": "claude-opus-5", "api_key_env": "ANTHROPIC_API_KEY" }],
   "system_prompt_file": "prompts/close.md",
   "executables": { "python": "/opt/venv/bin/python" },
   "max_turns": 40,
