@@ -34,7 +34,7 @@ Relative paths resolve against the directory holding the config file.
 |---|---|---|---|---|
 | `models` | object[] | yes | live | Endpoints, tried in order. See below. |
 | `system_prompt` | string | yes | live | A file inside the home's prompt library. |
-| `system_prompt_append` | string \| null | no | live | Appended to the prompt. Lets many runs share one file. |
+| `context` | object | no | live | Fetches dynamic context at run start. See below. |
 | `executables` | object | when a tool runs something | live | Named programs. See below. |
 | `env` | object | no | live | Values handed to tools that ask for them. See below. |
 | `budget.tokens` | int | yes | live | Checked before the call that would spend them. |
@@ -84,6 +84,30 @@ so neither a config nor, later, a subagent definition can read an arbitrary file
 That matters more once subagents exist: each names its own prompt, they all
 resolve against the same root, and the set a run could possibly load is exactly
 the contents of one directory.
+
+### `context`
+
+```json
+"context": {
+  "exec": ["python", "context/chart_of_accounts.py"],
+  "env": ["CLIENT_ID", "PERIOD"],
+  "timeout_ms": 10000
+}
+```
+
+Whatever a run needs to know that a prompt file cannot hold: this client's chart
+of accounts, the period being closed, the coding rules learned so far. Run **once
+at the start**, on the same subprocess protocol as a tool — one JSON value on
+stdout, exit 0.
+
+**Its output joins the task in the first user message, not the system prompt.**
+The system prompt is the cached prefix, and prefix caching is byte-exact; per-run
+content there would cold-start the cache on every run. Keeping the prompt
+identical across runs is worth more than the marginal authority of system-role
+text.
+
+A failing provider stops the run before a token is spent. An agent coding entries
+against a chart of accounts it could not read is worse than no run at all.
 
 ### `models`
 

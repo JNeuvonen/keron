@@ -37,7 +37,15 @@ class ToolRunner {
 
   ToolInvocation run(const ToolSpec& tool, std::string_view input_json) const;
 
+  // Same protocol, same spawn: one implementation rather than a second
+  // subprocess path to keep correct.
+  ToolInvocation run(const ContextProvider& provider) const;
+
  private:
+  ToolInvocation execute(const std::vector<std::string>& exec,
+                         const std::vector<std::string>& env, int timeout_ms,
+                         std::size_t max_output_bytes, std::string_view input_json) const;
+
   const Config& config_;
 };
 

@@ -39,6 +39,22 @@ struct ModelEndpoint {
   nlohmann::json params;
 };
 
+// Fetches whatever a run needs to know that a prompt file cannot hold: this
+// client's chart of accounts, the period being closed, the coding rules learned
+// so far. Run once at the start, on the same subprocess protocol as a tool.
+//
+// Its output goes into the first user message rather than the system prompt. The
+// system prompt is the cached prefix, and prefix caching is byte-exact — putting
+// per-run content there would cold-start the cache on every run.
+struct ContextProvider {
+  std::vector<std::string> exec;
+  std::vector<std::string> env;
+  int timeout_ms = 30000;
+  std::size_t max_output_bytes = 256 * 1024;
+
+  bool is_set() const { return !exec.empty(); }
+};
+
 // A program a tool may run, declared once and referred to by name.
 //
 // There is deliberately no PATH lookup anywhere: PATH is how a tool silently
@@ -112,7 +128,9 @@ struct Config {
   std::filesystem::path home;
 
   std::string system_prompt_name;  // a file inside the prompt library
-  std::string system_prompt;       // its contents, with any append applied
+  std::string system_prompt;       // its contents, verbatim
+
+  ContextProvider context;
 
   // Every program any tool may run. All of them are validated at load, whether
   // referenced or not: a stale entry pointing at a missing binary is a config

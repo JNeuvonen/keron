@@ -31,8 +31,8 @@ struct Pipe {
   ~Pipe() { close_read(); close_write(); }
 };
 
-std::vector<std::string> build_argv(const Config& config, const ToolSpec& tool) {
-  std::vector<std::string> argv = tool.exec;
+std::vector<std::string> build_argv(const Config& config, const std::vector<std::string>& exec) {
+  std::vector<std::string> argv = exec;
   // Validation guarantees this resolves; an alias that did not would have failed
   // the config long before a run started.
   argv.front() = config.resolve_program(argv.front());
@@ -42,9 +42,10 @@ std::vector<std::string> build_argv(const Config& config, const ToolSpec& tool) 
 // Only the variables the tool declared. Everything else, including credentials
 // meant for a different tool, is absent from the child rather than merely
 // unused by it.
-std::vector<std::string> build_environment(const Config& config, const ToolSpec& tool) {
+std::vector<std::string> build_environment(const Config& config,
+                                           const std::vector<std::string>& names) {
   std::vector<std::string> environment;
-  for (const std::string& name : tool.env) {
+  for (const std::string& name : names) {
     if (const auto value = config.environment_value(name)) {
       environment.push_back(name + "=" + *value);
     }
@@ -71,6 +72,17 @@ ToolInvocation failure(std::string message, int exit_code = 0) {
 }  // namespace
 
 ToolInvocation ToolRunner::run(const ToolSpec& tool, std::string_view input_json) const {
+  return execute(tool.exec, tool.env, tool.timeout_ms, tool.max_output_bytes, input_json);
+}
+
+ToolInvocation ToolRunner::run(const ContextProvider& provider) const {
+  return execute(provider.exec, provider.env, provider.timeout_ms, provider.max_output_bytes, "{}");
+}
+
+ToolInvocation ToolRunner::execute(const std::vector<std::string>& exec,
+                                   const std::vector<std::string>& env, int timeout_ms,
+                                   std::size_t max_output_bytes,
+                                   std::string_view input_json) const {
   const auto started = std::chrono::steady_clock::now();
 
   Pipe in;
@@ -95,8 +107,8 @@ ToolInvocation ToolRunner::run(const ToolSpec& tool, std::string_view input_json
     out.close_read(); out.close_write();
     err.close_read(); err.close_write();
 
-    std::vector<std::string> argv_storage = build_argv(config_, tool);
-    std::vector<std::string> env_storage = build_environment(config_, tool);
+    std::vector<std::string> argv_storage = build_argv(config_, exec);
+    std::vector<std::string> env_storage = build_environment(config_, env);
     std::vector<char*> argv = to_raw(argv_storage);
     std::vector<char*> envp = to_raw(env_storage);
     ::execve(argv_storage.front().c_str(), argv.data(), envp.data());
@@ -124,7 +136,7 @@ ToolInvocation ToolRunner::run(const ToolSpec& tool, std::string_view input_json
     const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
                              std::chrono::steady_clock::now() - started)
                              .count();
-    const int remaining = tool.timeout_ms - static_cast<int>(elapsed);
+    const int remaining = timeout_ms - static_cast<int>(elapsed);
     if (remaining <= 0) {
       timed_out = true;
       break;
@@ -165,9 +177,9 @@ ToolInvocation ToolRunner::run(const ToolSpec& tool, std::string_view input_json
       char buffer[8192];
       const ssize_t n = ::read(pipe.read_end, buffer, sizeof(buffer));
       if (n > 0) {
-        if (cap && sink.size() + static_cast<std::size_t>(n) > tool.max_output_bytes) {
-          const std::size_t room = tool.max_output_bytes > sink.size()
-                                       ? tool.max_output_bytes - sink.size() : 0;
+        if (cap && sink.size() + static_cast<std::size_t>(n) > max_output_bytes) {
+          const std::size_t room = max_output_bytes > sink.size()
+                                       ? max_output_bytes - sink.size() : 0;
           sink.append(buffer, room);
           truncated = true;
         } else {
@@ -199,12 +211,12 @@ ToolInvocation ToolRunner::run(const ToolSpec& tool, std::string_view input_json
 
   if (timed_out) {
     result.ok = false;
-    result.output = "tool timed out after " + std::to_string(tool.timeout_ms) + "ms";
+    result.output = "tool timed out after " + std::to_string(timeout_ms) + "ms";
     return result;
   }
   if (truncated) {
     result.ok = false;
-    result.output = "tool output exceeded " + std::to_string(tool.max_output_bytes) + " bytes";
+    result.output = "tool output exceeded " + std::to_string(max_output_bytes) + " bytes";
     return result;
   }
   if (result.exit_code != 0) {

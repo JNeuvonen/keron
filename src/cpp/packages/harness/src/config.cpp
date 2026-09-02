@@ -220,6 +220,37 @@ std::expected<ToolSpec, std::string> parse_tool(const nlohmann::json& entry,
 
 // Everything checkable without leaving this tool: field rules, the schema
 // contract the API will enforce later, and that whatever it names is on disk.
+// Shared by tools and the context provider: argv[0] resolves, and every argument
+// the parser treated as a path is really there.
+std::optional<std::string> validate_exec(const std::vector<std::string>& exec,
+                                         const std::map<std::string, Executable>& executables,
+                                         const std::string& where) {
+  const std::string& program = exec.front();
+  if (program.find('/') == std::string::npos) {
+    if (executables.find(program) == executables.end()) {
+      std::string declared;
+      for (const auto& [name, unused] : executables) {
+        (void)unused;
+        declared += (declared.empty() ? "" : ", ") + name;
+      }
+      return where + " names an executable that is not declared: '" + program + "'" +
+             (declared.empty() ? "" : "; declared: " + declared);
+    }
+  } else if (!is_executable(program)) {
+    return where + " exec is not an executable file: " + program;
+  }
+
+  std::error_code code;
+  for (std::size_t index = 1; index < exec.size(); ++index) {
+    const std::string& argument = exec[index];
+    if (argument.find('/') == std::string::npos) continue;
+    if (!std::filesystem::exists(argument, code)) {
+      return where + " argument is a path that does not exist: " + argument;
+    }
+  }
+  return std::nullopt;
+}
+
 std::optional<std::string> validate_tool(const ToolSpec& tool,
                                         const std::map<std::string, Executable>& executables) {
   const std::string where = "tool '" + tool.name + "'";
@@ -252,33 +283,7 @@ std::optional<std::string> validate_tool(const ToolSpec& tool,
   if (tool.max_output_bytes == 0) return where + " needs a positive max_output_bytes";
 
   if (tool.exec.empty()) return std::nullopt;
-
-  const std::string& program = tool.exec.front();
-  if (program.find('/') == std::string::npos) {
-    if (executables.find(program) == executables.end()) {
-      std::string declared;
-      for (const auto& [name, unused] : executables) {
-        (void)unused;
-        declared += (declared.empty() ? "" : ", ") + name;
-      }
-      return where + " names an executable that is not declared: '" + program + "'" +
-             (declared.empty() ? "" : "; declared: " + declared);
-    }
-  } else if (!is_executable(program)) {
-    return where + " exec is not an executable file: " + program;
-  }
-
-  // Everything the parser treated as a path has to be there. A typo in a script
-  // path is the mistake this catches, and turn one is a worse place to find it.
-  std::error_code code;
-  for (std::size_t index = 1; index < tool.exec.size(); ++index) {
-    const std::string& argument = tool.exec[index];
-    if (argument.find('/') == std::string::npos) continue;
-    if (!std::filesystem::exists(argument, code)) {
-      return where + " argument is a path that does not exist: " + argument;
-    }
-  }
-  return std::nullopt;
+  return validate_exec(tool.exec, executables, where);
 }
 
 }  // namespace
@@ -357,7 +362,7 @@ std::expected<Config, ConfigError> load_config(const std::filesystem::path& path
 
   static const std::set<std::string> kTopLevel{
       "models", "system_prompt",
-      "system_prompt_append", "executables", "env", "budget", "max_turns",
+      "context", "executables", "env", "budget", "max_turns",
       "tools"};
   if (const auto problem = unknown_key(document, kTopLevel, "config")) return fail(*problem);
 
@@ -391,11 +396,6 @@ std::expected<Config, ConfigError> load_config(const std::filesystem::path& path
     config.system_prompt = buffer.str();
   }
   if (config.system_prompt.empty()) return fail("prompt is empty: " + prompt_file.string());
-
-  if (document.contains("system_prompt_append") && !document["system_prompt_append"].is_null()) {
-    const std::string append = document["system_prompt_append"].get<std::string>();
-    if (!append.empty()) config.system_prompt += "\n\n" + append;
-  }
 
   if (document.contains("env")) {
     if (!document["env"].is_object()) return fail("env must be an object of name to value");
@@ -478,6 +478,36 @@ std::expected<Config, ConfigError> load_config(const std::filesystem::path& path
     }
     if (!seen.insert(tool->name).second) return fail("duplicate tool name: " + tool->name);
     config.tools.push_back(std::move(*tool));
+  }
+
+  if (document.contains("context")) {
+    const auto& entry = document["context"];
+    if (!entry.is_object()) return fail("context must be an object");
+    static const std::set<std::string> kKeys{"exec", "env", "timeout_ms", "max_output_bytes"};
+    if (const auto problem = unknown_key(entry, kKeys, "context")) return fail(*problem);
+
+    if (!entry.contains("exec")) return fail("context needs an exec");
+    config.context.exec = entry["exec"].get<std::vector<std::string>>();
+    if (config.context.exec.empty()) return fail("context exec is empty");
+    if (entry.contains("env")) config.context.env = entry["env"].get<std::vector<std::string>>();
+    config.context.timeout_ms = entry.value("timeout_ms", 30000);
+    config.context.max_output_bytes = entry.value("max_output_bytes", std::size_t{256 * 1024});
+    if (config.context.timeout_ms <= 0) return fail("context needs a positive timeout_ms");
+
+    for (std::string& argument : config.context.exec) {
+      if (argument.find('/') != std::string::npos) {
+        argument = resolve(config.base_dir, argument).string();
+      }
+    }
+    if (const auto problem = validate_exec(config.context.exec, config.executables, "context")) {
+      return fail(*problem);
+    }
+    for (const std::string& name : config.context.env) {
+      if (!config.environment_value(name)) {
+        return fail("context declares env '" + name +
+                    "' but it is set neither in the config's env nor in this process");
+      }
+    }
   }
 
   // Without a turn cap the model decides when to stop, which is only safe if it

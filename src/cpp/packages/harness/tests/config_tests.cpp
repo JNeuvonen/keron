@@ -218,6 +218,11 @@ void unknown_fields_are_rejected() {
   rejects("bad_effort", base_config(script_tool("a", "echo_tool.py"), ",\"effort\":\"turbo\""),
           "an unknown effort level is rejected");
 
+  // system_prompt_append was replaced by a context provider.
+  rejects("append_is_gone",
+          base_config(script_tool("a", "echo_tool.py"), ",\"system_prompt_append\":\"more\""),
+          "a config still declaring system_prompt_append is rejected");
+
   // Tools work in the home, so there is no field for it either.
   rejects("cwd_is_gone",
           base_config(script_tool("a", "echo_tool.py"), ",\"cwd\":\"/tmp\""),

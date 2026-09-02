@@ -180,6 +180,40 @@ void a_model_error_ends_the_run() {
   check::expect(result.transcript.messages.back().is_error, "and is recorded in the transcript");
 }
 
+// Context is fetched once and joins the task in the first user message, leaving
+// the system prompt byte-identical so its cache survives across runs.
+void context_reaches_the_first_user_message() {
+  Config config = load();
+  config.context.exec = {config.executables.at("python").path,
+                         (std::filesystem::path(FIXTURE_DIR) / "context_tool.py").string()};
+  const ToolRunner tools{config};
+
+  const RunResult result = run_loop(config, scripted({says("understood")}), tools, "close September");
+
+  check::expect(result.stop_reason == StopReason::ModelFinished, "the run proceeded");
+  const auto& system = result.transcript.messages[0];
+  const auto& first_user = result.transcript.messages[1];
+  check::expect_eq(system.text, config.system_prompt, "the system prompt is untouched");
+  check::expect(first_user.text.find("CHART:") != std::string::npos,
+                "the context landed in the first user message");
+  check::expect(first_user.text.find("close September") != std::string::npos,
+                "alongside the task");
+}
+
+// A run that cannot read its context should not start: an agent coding against a
+// chart of accounts it could not load is worse than no run.
+void a_failing_context_stops_the_run() {
+  Config config = load();
+  config.context.exec = {config.executables.at("python").path,
+                         (std::filesystem::path(FIXTURE_DIR) / "fail_tool.py").string()};
+  const ToolRunner tools{config};
+
+  const RunResult result = run_loop(config, scripted({says("never reached")}), tools, "go");
+  check::expect(result.stop_reason == StopReason::ContextUnavailable, "the run stopped");
+  check::expect_eq(result.transcript.turns, 0, "before spending a single turn");
+  check::expect(result.transcript.messages.back().is_error, "and says why");
+}
+
 }  // namespace
 
 int main() {
@@ -196,5 +230,7 @@ int main() {
   a_tool_can_both_run_and_end_the_run();
   budgets_stop_the_run();
   a_model_error_ends_the_run();
+  context_reaches_the_first_user_message();
+  a_failing_context_stops_the_run();
   return check::report("loop");
 }

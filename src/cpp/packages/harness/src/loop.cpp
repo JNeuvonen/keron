@@ -12,6 +12,7 @@ std::string_view stop_reason_name(StopReason reason) {
     case StopReason::TokenBudget: return "TokenBudget";
     case StopReason::WallClockBudget: return "WallClockBudget";
     case StopReason::ModelError: return "ModelError";
+    case StopReason::ContextUnavailable: return "ContextUnavailable";
   }
   return "Unknown";
 }
@@ -22,7 +23,22 @@ RunResult run_loop(const Config& config, const ModelClient& model, const ToolRun
 
   RunResult result;
   result.transcript.messages.push_back(Message{Role::System, config.system_prompt, {}, {}, false});
-  result.transcript.messages.push_back(Message{Role::User, std::move(task), {}, {}, false});
+
+  // Context joins the task in the first user message, not the system prompt: the
+  // system prompt is the cached prefix and per-run content there would cold-start
+  // the cache on every run.
+  std::string opening = std::move(task);
+  if (config.context.is_set()) {
+    const ToolInvocation fetched = tools.run(config.context);
+    if (!fetched.ok) {
+      result.transcript.messages.push_back(
+          Message{Role::User, "context unavailable: " + fetched.output, {}, {}, true});
+      result.stop_reason = StopReason::ContextUnavailable;
+      return result;
+    }
+    opening = fetched.output + "\n\n" + opening;
+  }
+  result.transcript.messages.push_back(Message{Role::User, std::move(opening), {}, {}, false});
 
   while (true) {
     // Budgets are checked before the call that would spend them, so an exhausted

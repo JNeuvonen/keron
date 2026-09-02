@@ -17,6 +17,7 @@ enum class StopReason {
   TokenBudget,
   WallClockBudget,
   ModelError,
+  ContextUnavailable,  // the context provider failed; the run never started
 };
 
 std::string_view stop_reason_name(StopReason reason);

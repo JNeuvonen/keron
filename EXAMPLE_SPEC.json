@@ -20,7 +20,17 @@
     }
   ],
   "system_prompt": "close.md",
-  "system_prompt_append": null,
+  "context": {
+    "exec": [
+      "python",
+      "examples/context/chart_of_accounts.py"
+    ],
+    "env": [
+      "CLIENT_ID",
+      "PERIOD"
+    ],
+    "timeout_ms": 10000
+  },
   "executables": {
     "python": {
       "path": "/usr/bin/python3",

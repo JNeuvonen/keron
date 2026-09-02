@@ -47,7 +47,6 @@ will drift; re-read before treating this as current.
 |---|---|
 | `max_budget_usd` | Dollars is the unit that actually matters. We kept tokens as well. |
 | `fallback_model` | Cheap, real reliability — but reshaped. See below. |
-| `system_prompt` append | Lets many runs share one prompt file. |
 
 ## Models are endpoints, not names
 
@@ -77,6 +76,15 @@ says so. Copying the apparatus would import a solution to a problem this design
 does not have. A `PreToolUse` hook covers the residual case.
 
 **Built-in tools.** The single largest divergence, and deliberate. We ship none.
+
+**`system_prompt` append.** Taken, then replaced. The SDK offers it because its
+system prompt is a preset you cannot edit, so appending is the only way to add
+anything — the same shape as the permission apparatus. Our prompt library is
+ours, and per-run specifics already have somewhere to go. What was genuinely
+missing was *dynamic* context, which a config string cannot supply, so it became
+a `context` provider: a subprocess run once at start whose output joins the task
+in the first user message. Not the system prompt, because that is the cached
+prefix and per-run bytes there cost a cold cache every run.
 
 **`allowed_tools`.** Taken briefly as a per-run subset, then removed. It earns
 its place in Claude Code because the tool set is fixed and built in, so narrowing
