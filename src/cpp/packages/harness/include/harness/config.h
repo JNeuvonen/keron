@@ -94,16 +94,10 @@ struct Config {
   Budget budget;
   std::vector<ToolSpec> tools;
 
-  // A subset of the declared tools this run may call. Empty means all of them.
-  // One tool pack, many runs, each narrowed — without editing the pack.
-  std::vector<std::string> allowed_tools;
-
   std::filesystem::path base_dir;  // relative paths resolve against the config file
 
   const ToolSpec* find_tool(std::string_view name) const;
-  bool tool_is_allowed(std::string_view name) const;
-
-  // Whether any tool this run may call can end it.
+  // Whether any declared tool can end the run.
   bool has_terminating_tool() const;
 
   // Absolute path for a tool's argv[0], or empty if it names nothing declared.

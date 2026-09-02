@@ -15,8 +15,8 @@ harness --config EXAMPLE_SPEC.json     # validate and print the resolved plan
 
 `load_config` checks everything reachable from disk before a single token is
 spent: every declared executable exists and runs, every path argument exists, tool
-names are unique and safe, schemas are object schemas, `allowed_tools` names only
-declared tools, budgets are positive, the prompt file
+names are unique and safe, schemas are object schemas, budgets are positive,
+the prompt file
 is readable.
 
 **Unknown fields are rejected.** A misspelled `max_turnz` is not ignored — that
@@ -41,7 +41,6 @@ Relative paths resolve against the directory holding the config file.
 | `budget.wall_clock_seconds` | int | yes | live | |
 | `budget.max_turns` | int | no | live | Omit or 0 for no cap — then a tool must set `ends_loop`. Also accepted top-level as `max_turns`. |
 | `transcript_path` | path | no | parsed | Where the run is written for replay and audit. |
-| `allowed_tools` | string[] | no | parsed | Subset of declared tools this run may call. Empty means all. |
 | `tools[]` | array | yes | live | At least one. |
 
 **Status** — `live` means the loop uses it today; `parsed` means it is validated
@@ -102,8 +101,7 @@ script path — and is rejected.
 
 **When `max_turns` is omitted the model decides when to stop**, so at least one
 tool it is allowed to call must set `ends_loop`. Otherwise the run could only end
-by exhausting a budget, which is a timeout dressed up as a completion. A
-terminating tool excluded by `allowed_tools` does not count.
+by exhausting a budget, which is a timeout dressed up as a completion.
 
 ### Tool protocol
 

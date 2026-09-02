@@ -64,7 +64,6 @@ int main(int argc, char** argv) {
     }
     if (tool.strict) std::cout << "  strict";
     if (tool.ends_loop) std::cout << "  ends the run";
-    if (!config->tool_is_allowed(tool.name)) std::cout << "  [not allowed this run]";
     std::cout << '\n';
   }
 

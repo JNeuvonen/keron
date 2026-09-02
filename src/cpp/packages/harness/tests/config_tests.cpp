@@ -161,11 +161,7 @@ void the_shipped_example_spec_is_valid() {
   check::expect_eq(config->betas.size(), std::size_t{1}, "betas");
   check::expect(config->budget.usd > 2.0, "usd budget parsed");
   check::expect(config->find_tool("postgres_query")->strict, "strict survives");
-
-  // Declared but not in allowed_tools for this run.
-  check::expect(config->find_tool("fetch_document") != nullptr, "declared");
-  check::expect(!config->tool_is_allowed("fetch_document"), "but not allowed this run");
-  check::expect(config->tool_is_allowed("postgres_query"), "while this one is");
+  check::expect(config->find_tool("fetch_document") != nullptr, "every tool is callable");
 }
 
 // A typo in a field name is the failure this catches: silently ignoring it means
@@ -207,9 +203,11 @@ void schema_and_allowlist_rules_hold() {
           base_config("{\"name\":\"a\",\"description\":\"d\",\"strict\":true,"
                       "\"input_schema\":{\"type\":\"object\"}}"),
           "strict without additionalProperties:false would not validate as promised");
-  rejects("allow_unknown",
-          base_config(script_tool("a", "echo_tool.py"), ",\"allowed_tools\":[\"ghost\"]"),
-          "allowing a tool that is not declared is a mistake, not a no-op");
+  // allowed_tools was removed: a tool you do not want callable is simply not
+  // declared. Unknown-field rejection makes an old config say so.
+  rejects("allowed_tools_are_gone",
+          base_config(script_tool("a", "echo_tool.py"), ",\"allowed_tools\":[\"a\"]"),
+          "a config still declaring allowed_tools is rejected, not quietly ignored");
 }
 
 // Without a turn cap the model decides when to stop, so it must have something to
@@ -236,17 +234,6 @@ void an_unset_turn_cap_requires_a_terminating_tool() {
   check::expect(!without.has_value(),
                 "no turn cap and no terminating tool means nothing could ever end the run");
 
-  // A terminator that this run is not allowed to call is not a way out.
-  const auto not_allowed = load_config(write_variant(
-      "no_cap_terminator_disallowed",
-      "{\"model\":\"m\",\"system_prompt_file\":\"" + prompt + "\",\"python\":\"" +
-          PYTHON_PATH +
-          "\",\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},"
-          "\"allowed_tools\":[\"a\"],\"tools\":[" +
-          script_tool("a", "echo_tool.py") +
-          ",{\"name\":\"done\",\"description\":\"d\",\"ends_loop\":true}]}"));
-  check::expect(!not_allowed.has_value(),
-                "a terminator outside allowed_tools does not count");
 }
 
 void an_inert_tool_is_rejected() {

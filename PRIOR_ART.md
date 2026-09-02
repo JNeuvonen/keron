@@ -49,7 +49,6 @@ will drift; re-read before treating this as current.
 | `fallback_model` | Cheap, real reliability. |
 | `effort` | The first quality-for-cost lever after caching. |
 | `betas` | Compaction is not optional for long runs, and it is beta-gated. |
-| `allowed_tools` as a per-run subset | One tool pack, many runs, each narrowed — without editing the pack. This replaced an earlier `AgentProfile` type that did the same job in C++. |
 | `system_prompt` append | Lets many runs share one prompt file. |
 
 ## What we left, and why
@@ -64,6 +63,12 @@ says so. Copying the apparatus would import a solution to a problem this design
 does not have. A `PreToolUse` hook covers the residual case.
 
 **Built-in tools.** The single largest divergence, and deliberate. We ship none.
+
+**`allowed_tools`.** Taken briefly as a per-run subset, then removed. It earns
+its place in Claude Code because the tool set is fixed and built in, so narrowing
+is the only lever a caller has. Here the config *is* the tool set: a tool you do
+not want callable simply is not declared. A second mechanism for saying the same
+thing is one more place for the two to disagree.
 
 **`hooks`.** Taken at first, then removed — for the same reason as the permission
 apparatus, which is why it is worth stating as one principle rather than two

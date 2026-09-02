@@ -237,14 +237,8 @@ std::string Config::resolve_program(const std::string& program) const {
 }
 
 bool Config::has_terminating_tool() const {
-  return std::any_of(tools.begin(), tools.end(), [&](const ToolSpec& tool) {
-    return tool.ends_loop && tool_is_allowed(tool.name);
-  });
-}
-
-bool Config::tool_is_allowed(std::string_view name) const {
-  if (allowed_tools.empty()) return find_tool(name) != nullptr;
-  return std::find(allowed_tools.begin(), allowed_tools.end(), name) != allowed_tools.end();
+  return std::any_of(tools.begin(), tools.end(),
+                     [](const ToolSpec& tool) { return tool.ends_loop; });
 }
 
 std::expected<Config, ConfigError> load_config(const std::filesystem::path& path) {
@@ -262,7 +256,7 @@ std::expected<Config, ConfigError> load_config(const std::filesystem::path& path
   static const std::set<std::string> kTopLevel{
       "model", "fallback_model", "effort", "betas", "system_prompt_file",
       "system_prompt_append", "executables", "cwd", "budget", "max_turns",
-      "transcript_path", "allowed_tools", "tools"};
+      "transcript_path", "tools"};
   if (const auto problem = unknown_key(document, kTopLevel, "config")) return fail(*problem);
 
   Config config;
@@ -332,15 +326,6 @@ std::expected<Config, ConfigError> load_config(const std::filesystem::path& path
     if (const auto problem = validate_tool(*tool, config.executables)) return fail(*problem);
     if (!seen.insert(tool->name).second) return fail("duplicate tool name: " + tool->name);
     config.tools.push_back(std::move(*tool));
-  }
-
-  if (document.contains("allowed_tools")) {
-    config.allowed_tools = document["allowed_tools"].get<std::vector<std::string>>();
-    for (const std::string& name : config.allowed_tools) {
-      if (config.find_tool(name) == nullptr) {
-        return fail("allowed_tools names a tool that is not declared: '" + name + "'");
-      }
-    }
   }
 
   // Without a turn cap the model decides when to stop, which is only safe if it

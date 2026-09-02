@@ -24,10 +24,6 @@
     "max_turns": 40
   },
   "transcript_path": "runs/latest.jsonl",
-  "allowed_tools": [
-    "postgres_query",
-    "work_complete"
-  ],
   "tools": [
     {
       "name": "postgres_query",
