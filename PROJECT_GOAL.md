@@ -46,11 +46,21 @@ These are load-bearing. Breaking one is how this stops being generic.
    state, which a subprocess physically cannot reach. Spawning a subagent is the
    real case. Ending a run is already declarative via `ends_loop`.
 
-   The test is not "would most consumers want it" — it is "could a consumer
-   implement it as a subprocess". `bash` could, in five lines, so it ships as an
-   example rather than a default. Shipping it would hand every agent arbitrary
-   code execution with whatever credentials its environment holds, and would
-   immediately re-earn the permission apparatus this design deletes.
+   The test is not "would most consumers want it" — it is **"could a consumer
+   implement it as a subprocess"**. `bash` could, in five lines, so it is not
+   here at all: not as a default, and not as an example. Shipping one would hand
+   every agent arbitrary code execution with whatever credentials its environment
+   holds, and would immediately re-earn the permission apparatus this design
+   deletes.
+
+   Nor is it shipped as an example. Some consumers want a shell and some must
+   never have one, and that is a decision the harness has no standing to make.
+   An example is still a nudge, and this is the one nudge that cannot be undone
+   per-consumer.
+
+   The list of primitives is enumerated in `harness_primitives()` and pinned by a
+   test, so adding one is a visible diff in a single place rather than a tool
+   appearing somewhere in `src/`.
 
 2. **No vendor-specific fields.** A provider's beta header goes in that model's
    `headers`; its knobs go in `params`. There is nowhere to put a field named

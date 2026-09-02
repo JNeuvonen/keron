@@ -2,6 +2,7 @@
 
 #include <httplib.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <thread>
@@ -64,6 +65,31 @@ void tool_schemas_use_the_function_shape() {
   check::expect(first.at("function").contains("name"), "name");
   check::expect(first.at("function").contains("parameters"),
                 "the schema is sent as parameters, which is what the wire calls it");
+}
+
+// The invariant, as a test rather than a paragraph: what the model is offered is
+// exactly what the config declared, with nothing added.
+void the_harness_offers_no_tools_of_its_own() {
+  Config empty;
+  check::expect_eq(tool_schemas(empty.tools).size(), std::size_t{0},
+                   "a config with no tools offers the model none");
+
+  const Config config = load();
+  const nlohmann::json schemas = tool_schemas(config.tools);
+  check::expect_eq(schemas.size(), config.tools.size(),
+                   "and otherwise exactly as many as were declared");
+
+  std::vector<std::string> offered;
+  for (const auto& schema : schemas) offered.push_back(schema.at("function").at("name"));
+  for (const ToolSpec& tool : config.tools) {
+    check::expect(std::find(offered.begin(), offered.end(), tool.name) != offered.end(),
+                  "every declared tool is offered: " + tool.name);
+  }
+
+  // Anything a consumer could write as a subprocess does not belong here, however
+  // many would want it. bash is the case this rules out.
+  check::expect_eq(harness_primitives().size(), std::size_t{0},
+                   "and the harness contributes no tools of its own");
 }
 
 void a_response_parses_into_tool_calls_and_usage() {
@@ -196,6 +222,7 @@ int main() {
   a_base_url_splits_into_host_and_prefix();
   the_request_carries_the_wire_name_and_provider_params();
   tool_schemas_use_the_function_shape();
+  the_harness_offers_no_tools_of_its_own();
   a_response_parses_into_tool_calls_and_usage();
   a_malformed_response_is_an_error_not_a_crash();
   the_chain_falls_through_to_the_next_endpoint();

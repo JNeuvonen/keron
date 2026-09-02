@@ -24,6 +24,15 @@ struct BaseUrl {
 
 BaseUrl split_base_url(const std::string& base_url);
 
+// Tools the harness itself provides, because they act on its own state and a
+// subprocess cannot reach them — spawning a subagent is the case this exists for.
+//
+// Empty today, and deliberately one list rather than registrations scattered
+// through the source: adding a primitive is a visible diff here, and a test pins
+// the contents. Anything a consumer could write as a subprocess does not belong,
+// however many consumers would want it.
+const std::vector<std::string>& harness_primitives();
+
 // Tool declarations as the wire wants them.
 nlohmann::json tool_schemas(const std::vector<ToolSpec>& tools);
 

@@ -51,6 +51,11 @@ BaseUrl split_base_url(const std::string& base_url) {
   return parts;
 }
 
+const std::vector<std::string>& harness_primitives() {
+  static const std::vector<std::string> primitives{};
+  return primitives;
+}
+
 nlohmann::json tool_schemas(const std::vector<ToolSpec>& tools) {
   nlohmann::json schemas = nlohmann::json::array();
   for (const ToolSpec& tool : tools) {
