@@ -98,7 +98,7 @@ std::expected<Config, ConfigError> load_config(const std::filesystem::path& path
   static const std::set<std::string> kTopLevel{
       "model", "fallback_model", "effort", "betas", "system_prompt_file",
       "system_prompt_append", "python", "cwd", "budget", "max_turns",
-      "transcript_path", "allowed_tools", "tools", "hooks"};
+      "transcript_path", "allowed_tools", "tools"};
   if (const auto problem = unknown_key(document, kTopLevel, "config")) return fail(*problem);
 
   Config config;
@@ -231,66 +231,6 @@ std::expected<Config, ConfigError> load_config(const std::filesystem::path& path
       if (config.find_tool(name) == nullptr) {
         return fail("allowed_tools names a tool that is not declared: '" + name + "'");
       }
-    }
-  }
-
-  if (document.contains("hooks")) {
-    const auto& hooks = document["hooks"];
-    static const std::set<std::string> kHookEvents{"pre_tool_use", "post_tool_use"};
-    if (const auto problem = unknown_key(hooks, kHookEvents, "hooks")) return fail(*problem);
-
-    const auto parse_hooks = [&](const char* event,
-                                 std::vector<HookSpec>& into) -> std::optional<std::string> {
-      if (!hooks.contains(event)) return std::nullopt;
-      if (!hooks[event].is_array()) return std::string("hooks.") + event + " must be an array";
-      for (const auto& entry : hooks[event]) {
-        static const std::set<std::string> kHookKeys{"match", "script", "exec", "env",
-                                                     "timeout_ms", "max_output_bytes"};
-        if (const auto problem = unknown_key(entry, kHookKeys, "hook")) return *problem;
-
-        HookSpec hook;
-        hook.match = entry.value("match", "*");
-        if (hook.match != "*" && config.find_tool(hook.match) == nullptr) {
-          return std::string("hook matches a tool that is not declared: '") + hook.match + "'";
-        }
-        hook.script = entry.value("script", "");
-        if (entry.contains("exec")) hook.exec = entry["exec"].get<std::vector<std::string>>();
-        if (entry.contains("env")) hook.env = entry["env"].get<std::vector<std::string>>();
-        hook.timeout_ms = entry.value("timeout_ms", 5000);
-        hook.max_output_bytes = entry.value("max_output_bytes", std::size_t{64 * 1024});
-
-        // Unlike a tool, a hook with nothing to run is meaningless — there is no
-        // signal-hook concept to fall back on.
-        if (hook.script.empty() == hook.exec.empty()) {
-          return std::string("hook on '") + hook.match + "' needs exactly one of script or exec";
-        }
-        if (hook.timeout_ms <= 0) return std::string("hook on '") + hook.match +
-                                          "' needs a positive timeout_ms";
-        if (!hook.script.empty()) {
-          needs_python = true;
-          const auto resolved = resolve(config.base_dir, hook.script);
-          std::error_code code;
-          if (!std::filesystem::is_regular_file(resolved, code)) {
-            return std::string("hook script not found: ") + resolved.string();
-          }
-          hook.script = resolved.string();
-        } else {
-          const auto resolved = resolve(config.base_dir, hook.exec.front());
-          if (!is_executable(resolved)) {
-            return std::string("hook exec is not an executable file: ") + resolved.string();
-          }
-          hook.exec.front() = resolved.string();
-        }
-        into.push_back(std::move(hook));
-      }
-      return std::nullopt;
-    };
-
-    if (const auto problem = parse_hooks("pre_tool_use", config.hooks.pre_tool_use)) {
-      return fail(*problem);
-    }
-    if (const auto problem = parse_hooks("post_tool_use", config.hooks.post_tool_use)) {
-      return fail(*problem);
     }
   }
 

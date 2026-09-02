@@ -16,7 +16,7 @@ harness --config EXAMPLE_SPEC.json     # validate and print the resolved plan
 `load_config` checks everything reachable from disk before a single token is
 spent: every script and exec target exists, the interpreter actually runs, tool
 names are unique and safe, schemas are object schemas, `allowed_tools` names only
-declared tools, hooks match declared tools, budgets are positive, the prompt file
+declared tools, budgets are positive, the prompt file
 is readable.
 
 **Unknown fields are rejected.** A misspelled `max_turnz` is not ignored — that
@@ -43,7 +43,6 @@ Relative paths resolve against the directory holding the config file.
 | `transcript_path` | path | no | parsed | Where the run is written for replay and audit. |
 | `allowed_tools` | string[] | no | parsed | Subset of declared tools this run may call. Empty means all. |
 | `tools[]` | array | yes | live | At least one. |
-| `hooks` | object | no | parsed | `pre_tool_use`, `post_tool_use`. |
 
 **Status** — `live` means the loop uses it today; `parsed` means it is validated
 and available but nothing consumes it yet, because the provider is not wired.
@@ -81,34 +80,6 @@ Because the harness only runs what the config names, **safety is the tool's job*
 The read-only SQL tool is read-only because its DSN says so, not because the
 harness checked.
 
-### `hooks`
-
-Subprocesses on the same protocol, run around a tool call.
-
-```json
-"hooks": {
-  "pre_tool_use":  [{ "match": "postgres_query", "script": "hooks/assert_read_only.py" }],
-  "post_tool_use": [{ "match": "*", "script": "hooks/audit_log.py" }]
-}
-```
-
-`match` is a tool name or `*`. Each hook needs exactly one of `script` or `exec`
-— unlike a tool, a hook with nothing to run is meaningless.
-
-**pre_tool_use** receives `{"hook", "tool", "input"}` and answers:
-
-```json
-{ "decision": "allow" }
-{ "decision": "deny", "reason": "this tool is read-only" }
-```
-
-A denial reaches the model as the tool result, so it can rewrite the call instead
-of repeating it.
-
-**post_tool_use** receives `{"hook", "tool", "input", "result"}`. Its output is
-ignored; the side effect is the point — an audit trail of what a machine did on
-someone's behalf, with the harness never learning why that matters.
-
 ## Deliberately absent
 
 The full take/leave reasoning against the Claude Agent SDK's surface is in
@@ -118,6 +89,11 @@ No built-in tools. Claude Code ships Bash, Read, Edit and Glob and needs
 `permission_mode` and allow/deny rules to make them safe; every tool here is
 consumer-declared and narrow by construction, so that apparatus solves a problem
 this design does not have.
+
+No hooks, for the same reason. Hooks exist to wrap tools you cannot edit. Every
+tool here is written by the consumer, so pre- and post-call logic goes inside the
+tool script — cheaper, unable to drift from the tool it guards, and needing no
+second subprocess protocol with its own timeout, ordering and failure semantics.
 
 Also absent: MCP (subprocess tools cover the same ground), skills, filesystem
 settings discovery, sessions and resume. Subagents and streaming are deferred

@@ -45,7 +45,6 @@ will drift; re-read before treating this as current.
 
 | Taken | Reason |
 |---|---|
-| `hooks` (2 of 10 events) | The highest-value idea here. A `PreToolUse` hook can deny a call **with a reason the model can act on**; `PostToolUse` observes the result. That is validation, redaction and audit added by a consumer without touching the harness. We took only the two tool-call events; the other eight are tied to Claude Code's session and subagent lifecycle. |
 | `max_budget_usd` | Dollars is the unit that actually matters. We kept tokens as well. |
 | `fallback_model` | Cheap, real reliability. |
 | `effort` | The first quality-for-cost lever after caching. |
@@ -65,6 +64,24 @@ says so. Copying the apparatus would import a solution to a problem this design
 does not have. A `PreToolUse` hook covers the residual case.
 
 **Built-in tools.** The single largest divergence, and deliberate. We ship none.
+
+**`hooks`.** Taken at first, then removed — for the same reason as the permission
+apparatus, which is why it is worth stating as one principle rather than two
+coincidences: **hooks are the mirror image of built-in tools.** They exist so you
+can inject policy around a tool you cannot edit. Every tool here is written by the
+consumer, so pre- and post-call logic belongs inside the tool script, where it is
+cheaper, cannot drift from the tool it guards, and needs no second subprocess
+protocol with its own timeout, ordering and failure semantics.
+
+What a hook genuinely offers over a tool call is worth recording, because a tool
+call is *not* a substitute and someone will propose one. A hook is **not
+optional** — the model cannot forget it; it runs **before** the action and can
+stop it, where a "check this is safe" tool can only advise and be ignored; it is
+**invisible** to the model, so injected text cannot argue it away; and it costs
+**no turn and no tokens**, where an audit-log tool call is a full round trip that
+tells the model nothing. If we ever ship a tool the consumer cannot edit, that
+reasoning returns and hooks return with it. Until then the only thing lost is a
+backstop against a badly written tool, and the tools are our own reviewed code.
 
 **`mcp_servers`.** Subprocess tools cover the same ground — an external
 capability reached over a documented protocol — without a second one to
@@ -87,8 +104,7 @@ than inheriting.
 **Streaming** (`include_partial_messages`). Matters for a UI; a headless run does
 not need it yet.
 
-**The other eight hook events.** `PreCompact` in particular becomes interesting
-once compaction is wired.
+**Hook events.** `PreCompact` would become interesting only if hooks ever return.
 
 ## Two findings that changed our code
 

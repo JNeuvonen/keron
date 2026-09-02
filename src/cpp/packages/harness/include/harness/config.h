@@ -40,30 +40,6 @@ struct ToolSpec {
   bool is_signal() const { return script.empty() && exec.empty(); }
 };
 
-// Runs around a tool call. A pre hook may deny the call and say why; a post hook
-// observes the result. Both are subprocesses on the same protocol as tools, so a
-// consumer adds validation, redaction or audit logging without touching the
-// harness.
-struct HookSpec {
-  std::string match;  // a tool name, or "*" for every tool
-  std::string script;
-  std::vector<std::string> exec;
-  std::vector<std::string> env;
-  int timeout_ms = 5000;
-  std::size_t max_output_bytes = 64 * 1024;
-
-  bool matches(std::string_view tool_name) const {
-    return match == "*" || match == tool_name;
-  }
-};
-
-struct Hooks {
-  std::vector<HookSpec> pre_tool_use;
-  std::vector<HookSpec> post_tool_use;
-
-  bool empty() const { return pre_tool_use.empty() && post_tool_use.empty(); }
-};
-
 struct Budget {
   std::int64_t tokens = 0;
   std::int64_t wall_clock_seconds = 0;
@@ -98,7 +74,6 @@ struct Config {
   // One tool pack, many runs, each narrowed — without editing the pack.
   std::vector<std::string> allowed_tools;
 
-  Hooks hooks;
   std::filesystem::path base_dir;  // relative paths resolve against the config file
 
   const ToolSpec* find_tool(std::string_view name) const;

@@ -153,11 +153,6 @@ void the_shipped_example_spec_is_valid() {
   check::expect_eq(config->effort, std::string("high"), "effort");
   check::expect_eq(config->betas.size(), std::size_t{1}, "betas");
   check::expect(config->budget.usd > 2.0, "usd budget parsed");
-  check::expect_eq(config->hooks.pre_tool_use.size(), std::size_t{1}, "one pre hook");
-  check::expect_eq(config->hooks.post_tool_use.size(), std::size_t{1}, "one post hook");
-  check::expect(config->hooks.post_tool_use.front().matches("anything"), "* matches every tool");
-  check::expect(!config->hooks.pre_tool_use.front().matches("fetch_document"),
-                "a named matcher does not");
   check::expect(config->find_tool("postgres_query")->strict, "strict survives");
 
   // Declared but not in allowed_tools for this run.
@@ -183,10 +178,12 @@ void unknown_fields_are_rejected() {
           "a misspelled tool field is rejected");
   rejects("bad_effort", base_config(script_tool("a", "echo_tool.py"), ",\"effort\":\"turbo\""),
           "an unknown effort level is rejected");
-  rejects("unknown_hook_event",
-          base_config(script_tool("a", "echo_tool.py"),
-                      ",\"hooks\":{\"during_tool_use\":[]}"),
-          "an unknown hook event is rejected");
+
+  // Hooks were removed. Because unknown fields are rejected, a config that still
+  // declares them fails loudly instead of silently doing nothing.
+  rejects("hooks_are_gone",
+          base_config(script_tool("a", "echo_tool.py"), ",\"hooks\":{\"pre_tool_use\":[]}"),
+          "a config still declaring hooks is rejected, not quietly ignored");
 }
 
 void schema_and_allowlist_rules_hold() {
@@ -206,18 +203,6 @@ void schema_and_allowlist_rules_hold() {
   rejects("allow_unknown",
           base_config(script_tool("a", "echo_tool.py"), ",\"allowed_tools\":[\"ghost\"]"),
           "allowing a tool that is not declared is a mistake, not a no-op");
-  rejects("hook_on_unknown_tool",
-          base_config(script_tool("a", "echo_tool.py"),
-                      ",\"hooks\":{\"pre_tool_use\":[{\"match\":\"ghost\",\"script\":\"x.py\"}]}"),
-          "a hook matching a tool that does not exist would never fire");
-  rejects("hook_missing_script",
-          base_config(script_tool("a", "echo_tool.py"),
-                      ",\"hooks\":{\"pre_tool_use\":[{\"match\":\"a\",\"script\":\"/nope.py\"}]}"),
-          "a hook script that does not exist is caught before the run starts");
-  rejects("hook_no_action",
-          base_config(script_tool("a", "echo_tool.py"),
-                      ",\"hooks\":{\"pre_tool_use\":[{\"match\":\"a\"}]}"),
-          "a hook with nothing to run is meaningless; there is no signal-hook");
 }
 
 }  // namespace

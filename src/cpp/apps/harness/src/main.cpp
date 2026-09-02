@@ -58,16 +58,5 @@ int main(int argc, char** argv) {
     std::cout << '\n';
   }
 
-  if (!config->hooks.empty()) {
-    std::cout << "hooks\n";
-    const auto print_hooks = [](const char* event, const std::vector<Harness::HookSpec>& hooks) {
-      for (const Harness::HookSpec& hook : hooks) {
-        std::cout << "  " << event << "  match " << hook.match << "  "
-                  << (hook.exec.empty() ? hook.script : hook.exec.front()) << '\n';
-      }
-    };
-    print_hooks("pre_tool_use ", config->hooks.pre_tool_use);
-    print_hooks("post_tool_use", config->hooks.post_tool_use);
-  }
   return 0;
 }

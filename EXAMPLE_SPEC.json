@@ -58,15 +58,5 @@
         "properties": { "summary": { "type": "string" } }
       }
     }
-  ],
-
-  "hooks": {
-    "pre_tool_use": [
-      { "match": "postgres_query", "script": "examples/hooks/assert_read_only.py",
-        "timeout_ms": 2000 }
-    ],
-    "post_tool_use": [
-      { "match": "*", "script": "examples/hooks/audit_log.py" }
-    ]
-  }
+  ]
 }
