@@ -14,7 +14,7 @@ harness --config EXAMPLE_SPEC.json     # validate and print the resolved plan
 ## Validation happens before the run, not during it
 
 `load_config` checks everything reachable from disk before a single token is
-spent: every script and exec target exists, the interpreter actually runs, tool
+spent: every declared executable exists and runs, every path argument exists, tool
 names are unique and safe, schemas are object schemas, `allowed_tools` names only
 declared tools, budgets are positive, the prompt file
 is readable.
@@ -97,8 +97,8 @@ a path; write `./foo.py`.
 
 **`ends_loop` is independent of having something to run.** A bare `work_complete`
 ends the run without executing anything; a `submit_filing` could run and then end.
-A tool with neither `script` nor `exec` and no `ends_loop` is inert — almost
-always a forgotten script path — and is rejected.
+A tool with no `exec` and no `ends_loop` is inert — almost always a forgotten
+script path — and is rejected.
 
 **When `max_turns` is omitted the model decides when to stop**, so at least one
 tool it is allowed to call must set `ends_loop`. Otherwise the run could only end

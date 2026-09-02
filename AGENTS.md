@@ -57,25 +57,29 @@ what the loader accepts.
 {
   "model": "claude-sonnet-5",
   "system_prompt_file": "prompts/close.md",
-  "python": "/opt/venv/bin/python",
+  "executables": { "python": "/opt/venv/bin/python" },
   "max_turns": 40,
   "budget": { "tokens": 200000, "wall_clock_seconds": 900 },
   "tools": [
     { "name": "postgres_query", "description": "Read-only SQL.",
       "input_schema": { "type": "object" },
-      "script": "tools/postgres_query.py",
+      "exec": ["python", "tools/postgres_query.py"],
       "env": ["TENANT_DSN"], "timeout_ms": 30000, "max_output_bytes": 1000000 },
     { "name": "work_complete", "description": "Signal that the work is finished.",
-      "input_schema": { "type": "object" } }
+      "ends_loop": true }
   ]
 }
 ```
 
 Relative paths resolve against the config file.
 
-`load_config` checks everything it can reach before a run starts: interpreter,
-every script and exec target, tool names, budgets, the prompt file. A run that
+`load_config` checks everything it can reach before a run starts: every declared
+executable, every path argument, tool names, budgets, the prompt file. A run that
 cannot work must not spend tokens discovering that at turn forty.
+
+`exec[0]` is a declared executable or an absolute path — never a PATH lookup.
+`max_turns` may be omitted, in which case a tool must set `ends_loop` so the run
+has a way to end.
 
 ```bash
 harness --config run.json     # validate and print the resolved plan
