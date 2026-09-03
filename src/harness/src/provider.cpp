@@ -159,6 +159,16 @@ std::expected<ChatResponse, ProviderError> Provider::chat_endpoint(const ModelEn
   return parsed;
 }
 
+std::expected<ChatResponse, ProviderError> Provider::chat_with(
+    const std::string& model_id, const std::vector<ChatMessage>& messages,
+    const nlohmann::json& tools) const {
+  if (model_id.empty()) return chat(messages, tools);
+  for (const ModelEndpoint& model : config_.models) {
+    if (model.id == model_id) return chat_endpoint(model, messages, tools);
+  }
+  return std::unexpected(ProviderError{"no such model: " + model_id, model_id, 0});
+}
+
 std::expected<ChatResponse, ProviderError> Provider::chat(const std::vector<ChatMessage>& messages,
                                                           const nlohmann::json& tools) const {
   ProviderError last{"no models configured", {}, 0};

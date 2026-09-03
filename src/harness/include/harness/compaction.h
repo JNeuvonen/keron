@@ -30,6 +30,9 @@ inline constexpr std::string_view kSummaryMarker = "[compacted-context]";
 
 bool is_summary_message(const ChatMessage& message);
 
+// The system prompt and the task, which are never folded away.
+inline constexpr std::size_t kProtectedPrefixSize = 2;
+
 // A turn is an assistant message and the tool results answering it. Compaction
 // may only cut whole turns: orphan a tool_call_id from its call and the provider
 // rejects the request outright.

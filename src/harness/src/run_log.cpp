@@ -95,6 +95,27 @@ bool RunLog::compact(std::string_view tool_call_id, std::size_t chars_before,
   return append(record);
 }
 
+bool RunLog::summarize(std::size_t messages_folded, std::int64_t tokens_before,
+                       std::int64_t tokens_after, std::string_view model_id,
+                       std::string_view summary) {
+  nlohmann::json record;
+  record["type"] = "summarize";
+  record["messages_folded"] = messages_folded;
+  record["tokens_before"] = tokens_before;
+  record["tokens_after"] = tokens_after;
+  record["model_id"] = model_id;
+  record["summary"] = summary;
+  return append(record);
+}
+
+bool RunLog::summarize_failed(std::string_view error, std::string_view model_id) {
+  nlohmann::json record;
+  record["type"] = "summarize_failed";
+  record["error"] = error;
+  record["model_id"] = model_id;
+  return append(record);
+}
+
 bool RunLog::turn(int n, const ChatResponse& response) {
   nlohmann::json record;
   record["type"] = "turn";

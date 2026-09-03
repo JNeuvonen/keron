@@ -52,6 +52,13 @@ class Provider {
   std::expected<ChatResponse, ProviderError> chat(const std::vector<ChatMessage>& messages,
                                                   const nlohmann::json& tools) const;
 
+  // One named endpoint rather than the chain. Summarizing a hundred thousand
+  // tokens on the model doing the reasoning is waste, and an empty id means the
+  // run's own chain.
+  std::expected<ChatResponse, ProviderError> chat_with(const std::string& model_id,
+                                                       const std::vector<ChatMessage>& messages,
+                                                       const nlohmann::json& tools) const;
+
  private:
   std::expected<ChatResponse, ProviderError> chat_endpoint(const ModelEndpoint& model,
                                                           const std::vector<ChatMessage>& messages,

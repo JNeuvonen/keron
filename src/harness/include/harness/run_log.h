@@ -38,6 +38,14 @@ class RunLog {
               const std::vector<std::string>& model_ids);
   bool message(const ChatMessage& message);
   bool compact(std::string_view tool_call_id, std::size_t chars_before, std::size_t chars_after);
+
+  // The span a summary replaced, and the summary itself. Without both, "did
+  // compaction lose something?" is unanswerable after the fact — and it is the
+  // one operation here that destroys information on purpose.
+  bool summarize(std::size_t messages_folded, std::int64_t tokens_before,
+                 std::int64_t tokens_after, std::string_view model_id,
+                 std::string_view summary);
+  bool summarize_failed(std::string_view error, std::string_view model_id);
   bool turn(int n, const ChatResponse& response);
   bool turn_error(int n, std::string_view error, std::string_view model_id, int status);
   bool stop(std::string_view reason);

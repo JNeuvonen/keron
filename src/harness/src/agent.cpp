@@ -1,6 +1,9 @@
 #include <harness/agent.h>
 #include <harness/agentic_loop.h>
 #include <harness/compaction.h>
+
+#include <fstream>
+#include <sstream>
 #include <harness/prompt.h>
 #include <harness/time.h>
 
@@ -130,6 +133,78 @@ void Agent::dispatch_tools(const std::vector<ToolCall>& calls) {
   }
 }
 
+// Summarization sees the span at full fidelity. Truncating first and summarizing
+// afterwards — which is the usual order — builds the summary from mutilated
+// inputs, losing exactly what it existed to preserve.
+bool Agent::summarize_span(const nlohmann::json& tools, std::size_t cut) {
+  const std::string role_file = config_.compaction.compactor_role + ".md";
+  const std::filesystem::path prompt = config_.prompt_path(role_file);
+  std::ifstream stream(prompt);
+  if (!stream) {
+    log_.summarize_failed("cannot read compactor role: " + prompt.string(), {});
+    return false;
+  }
+  std::ostringstream buffer;
+  buffer << stream.rdbuf();
+
+  std::vector<ChatMessage> request;
+  request.push_back(ChatMessage{"system", buffer.str(), {}, {}, {}});
+  request.push_back(
+      ChatMessage{"user", build_compaction_request(transcript_, cut), {}, {}, {}});
+
+  const std::int64_t before = prompt_tokens(transcript_, tools);
+  const auto response =
+      provider_.chat_with(config_.compaction.compactor_model, request, nlohmann::json::array());
+  if (!response || response->message.content.empty()) {
+    const std::string why = response ? "compactor returned nothing" : response.error().message;
+    log_.summarize_failed(why, config_.compaction.compactor_model);
+    return false;
+  }
+
+  transcript_ = build_compacted_transcript(transcript_, cut, response->message.content);
+  log_.summarize(cut, before, prompt_tokens(transcript_, tools), response->model_id,
+                 response->message.content);
+  return true;
+}
+
+// Summarize when a role is configured, truncate when it is not or when the
+// summarizer failed. A compaction failure must never end a run that could have
+// continued on less context.
+bool Agent::compact_if_needed(const nlohmann::json& tools) {
+  const ModelEndpoint* model = config_.primary_model();
+  if (model == nullptr) return true;
+  if (prompt_tokens(transcript_, tools) < config_.compaction.trigger_tokens(model->context_tokens)) {
+    return true;
+  }
+
+  if (!config_.compaction.compactor_role.empty()) {
+    const std::size_t cut =
+        select_compaction_cut(transcript_, tools, config_.compaction.target_compaction_rate);
+    // A cut that folds nothing would spend a model call to change nothing.
+    if (cut > kProtectedPrefixSize && summarize_span(tools, cut)) {
+      if (prompt_tokens(transcript_, tools) <
+          config_.compaction.trigger_tokens(model->context_tokens)) {
+        return true;
+      }
+    }
+  }
+
+  const CompactResult compacted =
+      compact_transcript(transcript_, tools, config_.compaction, model->context_tokens);
+  for (const CompactCut& cut : compacted.cuts) {
+    if (!log_.compact(cut.tool_call_id, cut.chars_before, cut.chars_after)) {
+      halted_.store(true);
+      if (stop_reason_.empty()) stop_reason_ = "log_failed";
+      return false;
+    }
+  }
+  if (compacted.outcome == CompactOutcome::context_exhausted) {
+    halt("context_exhausted");
+    return false;
+  }
+  return true;
+}
+
 void Agent::run_step() {
   for (auto& subagent : subagents_) {
     subagent->schedule_step();
@@ -172,21 +247,7 @@ void Agent::step_agent() {
   if (halt_if_over_budget()) return;
 
   const nlohmann::json tools = tool_schemas(config_.tools);
-  if (const ModelEndpoint* model = config_.primary_model()) {
-    const CompactResult compacted =
-        compact_transcript(transcript_, tools, config_.compaction, model->context_tokens);
-    for (const CompactCut& cut : compacted.cuts) {
-      if (!log_.compact(cut.tool_call_id, cut.chars_before, cut.chars_after)) {
-        halted_.store(true);
-        if (stop_reason_.empty()) stop_reason_ = "log_failed";
-        return;
-      }
-    }
-    if (compacted.outcome == CompactOutcome::context_exhausted) {
-      halt("context_exhausted");
-      return;
-    }
-  }
+  if (!compact_if_needed(tools)) return;
 
   ++turns_;
   const auto response = provider_.chat(transcript_, tools);

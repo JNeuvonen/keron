@@ -8,9 +8,7 @@ namespace {
 
 constexpr int kMessageOverheadTokens = 4;
 
-// The system prompt and the task. Never compacted: the first is the cached
-// prefix, and the second is the only thing a summary cannot reconstruct.
-constexpr std::size_t kProtectedPrefix = 2;
+constexpr std::size_t kProtectedPrefix = kProtectedPrefixSize;
 
 bool already_truncated(const std::string& content) {
   return content.size() >= kTruncationMarker.size() &&

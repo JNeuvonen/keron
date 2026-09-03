@@ -53,6 +53,8 @@ class Agent {
   void run_step();
   void step_agent();
   bool halt_if_over_budget();
+  bool compact_if_needed(const nlohmann::json& tools);
+  bool summarize_span(const nlohmann::json& tools, std::size_t cut);
   void collect_finished_tools();
   void dispatch_tools(const std::vector<ToolCall>& calls);
   void push_message(ChatMessage message);
