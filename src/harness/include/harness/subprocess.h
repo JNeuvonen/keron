@@ -64,6 +64,10 @@ std::map<std::string, std::string> child_environment(const Config& config,
                                                      const std::vector<std::string>& extra_names);
 
 SubprocessHandle start_tool(const Config& config, const ToolSpec& spec, const nlohmann::json& arguments);
+
+// The context provider runs once, before the first model call, so it is the one
+// subprocess the harness waits for.
+SubprocessResult run_context(const Config& config);
 SubprocessResult run_tool(const Config& config, const ToolSpec& spec, const nlohmann::json& arguments);
 
 }  // namespace Harness

@@ -90,6 +90,16 @@ std::string echo_call(const std::string& id, int x) {
          std::to_string(x) + R"(}"}})";
 }
 
+std::string call(const std::string& id, const std::string& name) {
+  return R"({"id":")" + id + R"(","type":"function","function":{"name":")" + name +
+         R"(","arguments":"{}"}})";
+}
+
+std::string text_reply(const std::string& text) {
+  return std::string(R"({"choices":[{"finish_reason":"stop","message":{"role":"assistant",)") +
+         R"("content":")" + text + R"("}}],"usage":{"prompt_tokens":1,"completion_tokens":1}})";
+}
+
 std::string finish_task_and_quit_reply() {
   return tool_reply(
       R"([{"id":"done","type":"function","function":{"name":"finish_task_and_quit","arguments":"{}"}}])");
@@ -577,6 +587,76 @@ void repeated_failure_stops_loudly() {
   check::expect_eq(agent.turns(), 0, "a failed call never counted as a turn");
 }
 
+// The context provider was configured, validated and never invoked for several
+// commits, and nothing caught it because no test asserted its output reached the
+// prompt. This is that test.
+void the_context_provider_reaches_the_system_prompt() {
+  Config config = load_into_temp_home();
+  config.context.exec = {config.executables.at("python").path,
+                         (std::filesystem::path(FIXTURE_DIR) / "harness_home" / "tools" /
+                          "context_tool.py").string()};
+
+  Agent agent(config, config.agent_role, "go");
+  check::expect(!agent.halted(), "a working context provider does not stop the run");
+  check::expect(agent.transcript().size() >= 2, "system and task were pushed");
+  if (agent.transcript().empty()) return;
+
+  const std::string& system = agent.transcript().front().content;
+  check::expect(system.find("CHART:") != std::string::npos,
+                "what the provider returned is in the system prompt");
+  check::expect(system.find("<environment>") != std::string::npos, "alongside the environment");
+}
+
+// A run working from state it failed to load is worse than one that did not run.
+void a_failing_context_provider_stops_the_run() {
+  Config config = load_into_temp_home();
+  config.context.exec = {config.executables.at("python").path,
+                         (std::filesystem::path(FIXTURE_DIR) / "harness_home" / "tools" /
+                          "fail_tool.py").string()};
+
+  Agent agent(config, config.agent_role, "go");
+  check::expect(agent.halted(), "the run does not start");
+  check::expect(agent.stop_reason().starts_with("context_unavailable"),
+                "and says why: " + agent.stop_reason());
+  check::expect_eq(agent.turns(), 0, "without spending a turn");
+}
+
+// ends_loop means "this tool ended the run", which a failed tool did not do.
+void a_failing_ending_tool_does_not_end_the_run() {
+  // The model asks for it twice: if a failed ending tool wrongly stopped the run,
+  // the second call would never happen.
+  ScriptedModel model({tool_reply("[" + call("c1", "checkpoint_and_finish") + "]"),
+                       tool_reply("[" + call("c2", "checkpoint_and_finish") + "]"),
+                       text_reply("giving up")});
+  Config config = load_into_temp_home();
+  model.point(config);
+
+  ToolSpec ending;
+  ending.name = "checkpoint_and_finish";
+  ending.description = "writes state then finishes";
+  ending.ends_loop = true;
+  ending.input_schema = nlohmann::json{{"type", "object"}};
+  ending.exec = {config.executables.at("python").path,
+                 (std::filesystem::path(FIXTURE_DIR) / "harness_home" / "tools" /
+                  "fail_tool.py").string()};
+  config.tools.push_back(ending);
+
+  Agent agent(config, config.agent_role, "checkpoint");
+  run_until_stop(agent);
+
+  check::expect(agent.stop_reason() != "ends_loop",
+                "a checkpoint that failed did not report the run as finished");
+  int attempts = 0;
+  for (const ChatMessage& message : agent.transcript()) {
+    if (message.role == "tool" &&
+        (message.tool_call_id == "c1" || message.tool_call_id == "c2")) {
+      ++attempts;
+      check::expect(!message.content.empty(), "the failure came back as text, not silence");
+    }
+  }
+  check::expect_eq(attempts, 2, "the model was handed the error and could try again");
+}
+
 int main() {
   ::setenv("HARNESS_TEST_ALLOWED", "visible", 1);
   ::setenv("HARNESS_TEST_KEY", "not-a-real-key", 1);
@@ -593,6 +673,9 @@ int main() {
   sleep_waits_the_requested_duration();
   sleep_rejects_a_bad_seconds();
   a_large_tool_result_is_truncated_on_the_next_request();
+  the_context_provider_reaches_the_system_prompt();
+  a_failing_context_provider_stops_the_run();
+  a_failing_ending_tool_does_not_end_the_run();
   a_transient_failure_ends_the_step_not_the_run();
   repeated_failure_stops_loudly();
   return check::report("agent");

@@ -33,7 +33,22 @@ Agent::Agent(const Config& config, const std::string& role, const std::string& t
     return;
   }
 
-  push_message(ChatMessage{"system", build_prompt(config, "").joined(), {}, {}, {}});
+  // Whatever the run needs to know that a prompt file cannot hold. It runs before
+  // the first model call because its output is part of the cached prefix, and a
+  // run that cannot read its own context should not start: an agent working from
+  // state it failed to load is worse than one that did not run.
+  std::string context;
+  if (config.context.is_set()) {
+    const SubprocessResult fetched = run_context(config);
+    if (!fetched.ok()) {
+      push_message(ChatMessage{"system", build_prompt(config, "").joined(), {}, {}, {}});
+      halt("context_unavailable: " + fetched.error);
+      return;
+    }
+    context = fetched.value.is_string() ? fetched.value.get<std::string>() : fetched.value.dump();
+  }
+
+  push_message(ChatMessage{"system", build_prompt(config, context).joined(), {}, {}, {}});
   if (halted()) return;
   push_message(ChatMessage{"user", task, {}, {}, {}});
 }
@@ -85,6 +100,7 @@ void Agent::collect_finished_tools() {
       if (!tool.child->still_running(0)) {
         const SubprocessResult result = tool.child->take_result();
         tool.content = result.ok() ? result.value.dump() : result.error;
+        tool.failed = !result.ok();
         tool.finished = true;
       }
       continue;
@@ -127,6 +143,7 @@ void Agent::dispatch_tools(const std::vector<ToolCall>& calls) {
     const ToolSpec* spec = config_.find_tool(call.name);
     if (spec == nullptr) {
       tool.content = "unknown tool: " + call.name;
+      tool.failed = true;
       tool.finished = true;
     } else {
       tool.ends_loop = spec->ends_loop;
@@ -243,7 +260,10 @@ void Agent::step_agent() {
       continue;
     }
     push_message(ChatMessage{"tool", tool.content, {}, {}, tool.tool_call_id});
-    if (tool.ends_loop) ends = true;
+    // A failed ending tool does not end the run: the model is handed the error
+    // and can try again, exactly as with any other tool failure. Ending here
+    // would report success while the work it was supposed to do did not happen.
+    if (tool.ends_loop && !tool.failed) ends = true;
     in_flight_tools_.erase(in_flight_tools_.begin() + i);
     if (halted()) return;
   }

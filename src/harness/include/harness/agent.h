@@ -48,6 +48,10 @@ class Agent {
     double sleep_seconds = 0;
     std::string content;
     bool finished = false;
+
+    // A tool that ends the run must have succeeded at it. A checkpoint that
+    // silently did not happen is worse than one that failed loudly.
+    bool failed = false;
   };
 
   void run_step();

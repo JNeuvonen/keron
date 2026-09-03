@@ -388,6 +388,23 @@ SubprocessResult run_tool(const Config& config, const ToolSpec& spec, const nloh
   return run_subprocess(request);
 }
 
+SubprocessResult run_context(const Config& config) {
+  const ContextProvider& provider = config.context;
+  SubprocessRequest request;
+  request.argv = provider.exec;
+  if (!request.argv.empty()) request.argv[0] = config.resolve_program(provider.exec[0]);
+  request.input = nlohmann::json::object();
+  request.env = child_environment(config, provider.env);
+  request.cwd = config.home;
+  request.max_output_bytes = provider.max_output_bytes;
+  if (request.argv.empty() || request.argv[0].empty()) {
+    SubprocessResult result;
+    result.error = "unresolvable context provider";
+    return result;
+  }
+  return run_subprocess(request);
+}
+
 SubprocessResult run_subprocess(const SubprocessRequest& request) {
   auto handle = start_subprocess(request);
   while (handle.still_running(-1)) {
