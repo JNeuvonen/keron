@@ -1,0 +1,13 @@
+{"models":[],"role":"","tools":[],"ts":1788438977047,"type":"header"}
+{"content":"<environment>\n  today: 2026-09-03\n  working directory: \n</environment>","role":"system","ts":1788438977047,"type":"message"}
+{"content":"go","role":"user","ts":1788438977047,"type":"message"}
+{"error":"no models configured","model_id":"","n":1,"status":0,"ts":1788438977047,"type":"turn"}
+{"attempts":1,"model_id":"","n":1,"status":0,"ts":1788438977047,"type":"retry"}
+{"error":"no models configured","model_id":"","n":1,"status":0,"ts":1788438977052,"type":"turn"}
+{"attempts":2,"model_id":"","n":1,"status":0,"ts":1788438977052,"type":"retry"}
+{"error":"no models configured","model_id":"","n":1,"status":0,"ts":1788438977058,"type":"turn"}
+{"attempts":3,"model_id":"","n":1,"status":0,"ts":1788438977058,"type":"retry"}
+{"error":"no models configured","model_id":"","n":1,"status":0,"ts":1788438977063,"type":"turn"}
+{"attempts":4,"model_id":"","n":1,"status":0,"ts":1788438977063,"type":"retry"}
+{"error":"no models configured","model_id":"","n":1,"status":0,"ts":1788438977068,"type":"turn"}
+{"reason":"provider_error: 0 from '' after 5 attempt(s): no models configured","ts":1788438977068,"type":"stop"}

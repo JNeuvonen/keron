@@ -196,13 +196,17 @@ void a_failed_step_appends_without_rewriting_the_prefix() {
     }
     if (record.value("type", "") == "turn" && record.contains("error")) saw_error_turn = true;
     if (record.value("type", "") == "stop" &&
-        record.value("reason", "") == "provider_error") {
+        record.value("reason", "").starts_with("provider_error")) {
       saw_stop = true;
+      // The reason is what main prints and what a scheduler reads, so it has to
+      // say which endpoint failed and how, not just that something did.
+      check::expect(record.value("reason", "").find("attempt") != std::string::npos,
+                    "the stop reason says how many attempts were made");
     }
   }
   check::expect(saw_error_turn, "a failed call is a turn with error");
   check::expect(saw_stop, "and a provider_error stop");
-  check::expect(agent.halted(), "the agent stops rather than retry");
+  check::expect(agent.halted(), "the agent stops once its attempts are spent");
 }
 
 void the_prefix_reconstructs_what_the_model_would_see() {
@@ -483,6 +487,96 @@ void a_large_tool_result_is_truncated_on_the_next_request() {
 
 }  // namespace
 
+// Serves a canned sequence of statuses, so the retry path is exercised rather
+// than described.
+struct FlakyEndpoint {
+  httplib::Server server;
+  std::vector<int> statuses;
+  std::atomic<int> seen{0};
+  int port = 0;
+  std::thread thread;
+
+  explicit FlakyEndpoint(std::vector<int> plan) : statuses(std::move(plan)) {
+    server.Post("/v1/chat/completions", [this](const httplib::Request&, httplib::Response& res) {
+      const int i = seen.fetch_add(1);
+      const int status = i < static_cast<int>(statuses.size()) ? statuses[i] : 200;
+      if (status == 200) {
+        res.set_content(R"({"choices":[{"finish_reason":"stop","message":)"
+                        R"({"role":"assistant","content":"ok"}}]})",
+                        "application/json");
+        return;
+      }
+      res.status = status;
+      res.set_content("busy", "text/plain");
+    });
+    port = server.bind_to_any_port("127.0.0.1");
+    thread = std::thread([this] { server.listen_after_bind(); });
+  }
+  ~FlakyEndpoint() {
+    server.stop();
+    thread.join();
+  }
+};
+
+Config agent_config(int port) {
+  Config config = load_into_temp_home();
+  ModelEndpoint endpoint;
+  endpoint.id = "flaky";
+  endpoint.base_url = "http://127.0.0.1:" + std::to_string(port) + "/v1";
+  endpoint.wire_model_id = "m";
+  endpoint.api_key_env = "HARNESS_TEST_KEY";
+  endpoint.context_tokens = 100000;
+  config.models = {endpoint};
+  return config;
+}
+
+// The point of the design: a failed call ends the step, not the run. Nothing
+// about the transcript changed, so the next step retries exactly this state.
+void a_transient_failure_ends_the_step_not_the_run() {
+  FlakyEndpoint endpoint({503, 503, 200});
+  Config config = agent_config(endpoint.port);
+  config.retry.attempts = 5;
+  config.retry.base_delay_ms = 1;
+  config.retry.max_delay_ms = 2;
+
+  Agent agent(config, config.agent_role, "go");
+  for (int tick = 0; tick < 400 && !agent.halted(); ++tick) {
+    agent.schedule_step();
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    if (!agent.step_in_progress() && agent.turns() > 0) break;
+  }
+  while (agent.step_in_progress()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+
+  // It does stop — on the answer, which carried no tool calls. What matters is
+  // that the two server errors were not what stopped it.
+  check::expect(agent.stop_reason().find("provider_error") == std::string::npos,
+                "two server errors did not end the run");
+  check::expect_eq(agent.turns(), 1, "and only the answered call counted as a turn");
+  check::expect_eq(endpoint.seen.load(), 3, "the endpoint was asked three times");
+}
+
+// And when they keep failing, it stops saying exactly why.
+void repeated_failure_stops_loudly() {
+  FlakyEndpoint endpoint({503, 503, 503, 503, 503, 503});
+  Config config = agent_config(endpoint.port);
+  config.retry.attempts = 3;
+  config.retry.base_delay_ms = 1;
+  config.retry.max_delay_ms = 2;
+
+  Agent agent(config, config.agent_role, "go");
+  for (int tick = 0; tick < 400 && !agent.halted(); ++tick) {
+    agent.schedule_step();
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  while (agent.step_in_progress()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+
+  check::expect(agent.halted(), "it gives up eventually");
+  check::expect(agent.stop_reason().find("503") != std::string::npos, "naming the status");
+  check::expect(agent.stop_reason().find("3 attempt") != std::string::npos, "and the attempts");
+  check::expect_eq(endpoint.seen.load(), 3, "having asked exactly the configured number of times");
+  check::expect_eq(agent.turns(), 0, "a failed call never counted as a turn");
+}
+
 int main() {
   ::setenv("HARNESS_TEST_ALLOWED", "visible", 1);
   ::setenv("HARNESS_TEST_KEY", "not-a-real-key", 1);
@@ -499,5 +593,7 @@ int main() {
   sleep_waits_the_requested_duration();
   sleep_rejects_a_bad_seconds();
   a_large_tool_result_is_truncated_on_the_next_request();
+  a_transient_failure_ends_the_step_not_the_run();
+  repeated_failure_stops_loudly();
   return check::report("agent");
 }

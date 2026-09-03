@@ -3,9 +3,7 @@
 #include <httplib.h>
 
 #include <algorithm>
-#include <chrono>
 #include <random>
-#include <thread>
 
 namespace Harness {
 namespace {
@@ -200,43 +198,19 @@ std::expected<ChatResponse, ProviderError> Provider::chat_with(
   return std::unexpected(ProviderError{"no such model: " + model_id, model_id, 0});
 }
 
-// One pass over the chain, first success wins. The list is a preference order, so
-// a 429 on the preferred model should try the cheaper sibling immediately rather
-// than sleep — that is what a fallback is for. Only when every endpoint failed
-// transiently is there anything to wait for.
+// One pass over the chain, first success wins. Retrying is the agent's business:
+// a provider that sleeps holds a pool worker and freezes the agent's subtree,
+// and a call asleep is invisible to the run's wall-clock budget.
 std::expected<ChatResponse, ProviderError> Provider::chat(const std::vector<ChatMessage>& messages,
                                                           const nlohmann::json& tools) const {
-  const Retry& retry = config_.retry;
-  ProviderError last{"no models configured", {}, 0, 1};
-  int slept_ms = 0;
-
-  for (int attempt = 1; attempt <= std::max(1, retry.attempts); ++attempt) {
-    bool worth_retrying = false;
-    int retry_after = 0;
-
-    for (const ModelEndpoint& model : config_.models) {
-      auto response = chat_endpoint(model, messages, tools);
-      if (response) {
-        response->attempts = attempt;
-        return response;
-      }
-      last = response.error();
-      last.attempts = attempt;
-      if (is_retryable(last.status)) {
-        worth_retrying = true;
-        retry_after = std::max(retry_after, last.retry_after_seconds);
-      }
-    }
-
-    // Every failure was permanent: another pass fails identically, slower.
-    if (!worth_retrying || attempt == retry.attempts) break;
-
-    const int delay = retry_delay_ms(attempt, retry_after, retry);
-    if (slept_ms + delay > retry.max_total_delay_ms) break;
-    slept_ms += delay;
-    std::this_thread::sleep_for(std::chrono::milliseconds(delay));
+  ProviderError last{"no models configured", {}, 0};
+  for (const ModelEndpoint& model : config_.models) {
+    auto response = chat_endpoint(model, messages, tools);
+    if (response) return response;
+    last = response.error();
   }
   return std::unexpected(last);
 }
+
 
 }  // namespace Harness

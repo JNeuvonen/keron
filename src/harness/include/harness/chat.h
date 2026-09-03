@@ -45,7 +45,6 @@ struct ChatResponse {
   std::int64_t output_tokens = 0;
   std::string finish_reason;
   std::string model_id;  // the endpoint id we reached, not the wire name
-  int attempts = 1;      // passes over the model chain this answer cost
 
   // The provider's response verbatim, so a transcript records what came back
   // rather than what we managed to parse out of it — and so compaction blocks

@@ -50,10 +50,9 @@ struct ModelEndpoint {
 // Endpoints fail transiently all the time. Without this a single 429 ends a run
 // mid-way through, having already spent the tokens that got it there.
 struct Retry {
-  int attempts = 3;                 // passes over the model chain, not per endpoint
-  int base_delay_ms = 500;          // doubled each pass, then jittered
+  int attempts = 3;         // consecutive failures tolerated before the run ends
+  int base_delay_ms = 500;  // doubled each consecutive failure, then jittered
   int max_delay_ms = 30000;
-  int max_total_delay_ms = 120000;  // budgets are only checked between turns
 };
 
 struct Compaction {

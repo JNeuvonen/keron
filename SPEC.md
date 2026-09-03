@@ -213,10 +213,19 @@ on the transcript and is not consulted.
 Endpoints fail transiently all the time; without this a single 429 ends a run
 that has already spent the tokens which got it there.
 
-**A pass covers the whole model chain, not one endpoint.** `models` is a
-preference order, so a rate-limited favourite should reach the cheaper sibling
-immediately rather than sleep first — that is what a fallback is for. Only when
-*every* endpoint failed transiently is there something to wait for.
+**A failed call ends the step, not the run.** The provider makes one pass over
+the chain and returns. Nothing about the transcript changed, so the next step
+retries exactly that state, after a delay that grows with each consecutive
+failure. The harness never blocks on a retry: a sleeping call would hold a pool
+worker, freeze the agent's subtree, and be invisible to the run's wall-clock
+budget — which is checked between steps and now covers the waiting for free.
+
+`attempts` is how many consecutive failures a run tolerates before stopping. It
+stops loudly: the reason names the status, the endpoint and the attempts, because
+that string is what the CLI prints and what a scheduler reads.
+
+Within one pass, `models` is a preference order — a rate-limited favourite
+reaches the cheaper sibling immediately rather than waiting first.
 
 Retried: a request that never completed, 408, 409, 429, and 5xx. Not retried: 400
 (our request is malformed), 401 and 403 (the key is wrong), 404 (the model id is
@@ -224,12 +233,11 @@ wrong). Another pass over those fails identically, only slower.
 
 Backoff is exponential and **jittered**, so a chain of endpoints and concurrent
 agents do not come back at the same instant and collide on the same limit again.
-A `Retry-After` header wins over our guess. `max_total_delay_ms` bounds the whole
-call, because run budgets are only checked between turns and cannot see a call
-that is asleep.
+A `Retry-After` header wins over our guess.
 
-A turn costing more than one pass is written to the run log, so a run that took
-three minutes is explicable afterwards.
+A failed call never counts as a turn against `max_turns`, and every retry is
+written to the run log, so a run that took three minutes is explicable
+afterwards.
 
 ### `models`
 

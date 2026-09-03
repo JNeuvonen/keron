@@ -59,6 +59,7 @@ class Agent {
   void dispatch_tools(const std::vector<ToolCall>& calls);
   void push_message(ChatMessage message);
   void halt(std::string_view reason);
+  static std::int64_t steady_now_ms();
 
   const Config& config_;
   Provider provider_;
@@ -75,6 +76,12 @@ class Agent {
   std::string stop_reason_;
 
   int turns_ = 0;
+
+  // Consecutive provider failures, and when the next attempt is due. A failed
+  // step ends rather than blocking, and the tick loop brings the agent back with
+  // the same transcript to try again.
+  int retry_attempt_ = 0;
+  std::atomic<std::int64_t> retry_at_ms_{0};
   std::chrono::steady_clock::time_point started_ = std::chrono::steady_clock::now();
 };
 

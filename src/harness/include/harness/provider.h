@@ -13,7 +13,6 @@ struct ProviderError {
   std::string message;
   std::string model_id;  // which endpoint produced it
   int status = 0;        // HTTP status, 0 when the request never completed
-  int attempts = 1;      // passes over the model chain
   int retry_after_seconds = 0;  // from the response header, when the server said
 };
 

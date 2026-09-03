@@ -48,6 +48,14 @@ void Agent::push_message(ChatMessage message) {
   }
 }
 
+// Steady-clock milliseconds. Retry deadlines cross threads, so they are a plain
+// integer rather than a time_point.
+std::int64_t Agent::steady_now_ms() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(
+             std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
+
 void Agent::halt(std::string_view reason) {
   stop_reason_ = std::string(reason);
   halted_.store(true);
@@ -249,25 +257,28 @@ void Agent::step_agent() {
   const nlohmann::json tools = tool_schemas(config_.tools);
   if (!compact_if_needed(tools)) return;
 
-  ++turns_;
   const auto response = provider_.chat(transcript_, tools);
-  if (response && response->attempts > 1) {
-    log_.retried(turns_, response->attempts, response->model_id, 0);
-  }
   if (!response) {
-    if (response.error().attempts > 1) {
-      log_.retried(turns_, response.error().attempts, response.error().model_id,
-                   response.error().status);
-    }
-    if (!log_.turn_error(turns_, response.error().message, response.error().model_id,
-                         response.error().status)) {
-      halted_.store(true);
-      if (stop_reason_.empty()) stop_reason_ = "log_failed";
+    const ProviderError& error = response.error();
+    log_.turn_error(turns_ + 1, error.message, error.model_id, error.status);
+
+    // A transient failure ends the step, not the run. Nothing about the
+    // transcript changed, so the next step retries exactly this state.
+    if (is_retryable(error.status) && retry_attempt_ + 1 < config_.retry.attempts) {
+      ++retry_attempt_;
+      const int delay =
+          retry_delay_ms(retry_attempt_, error.retry_after_seconds, config_.retry);
+      retry_at_ms_.store(steady_now_ms() + delay);
+      log_.retried(turns_ + 1, retry_attempt_, error.model_id, error.status);
       return;
     }
-    halt("provider_error");
+
+    halt("provider_error: " + std::to_string(error.status) + " from '" + error.model_id +
+         "' after " + std::to_string(retry_attempt_ + 1) + " attempt(s): " + error.message);
     return;
   }
+  retry_attempt_ = 0;
+  ++turns_;
 
   if (!log_.turn(turns_, *response)) {
     halted_.store(true);
@@ -289,6 +300,9 @@ void Agent::step_agent() {
 void Agent::schedule_step() {
   if (step_in_progress() || halted()) {
     return;
+  }
+  if (retry_at_ms_.load() > steady_now_ms()) {
+    return;  // backing off from a failed call; the same state is retried when due
   }
 
   step_in_progress_.store(true);
