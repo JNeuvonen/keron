@@ -401,6 +401,10 @@ JSON arguments on stdin, one JSON value on stdout, exit 0.
   timeout on its database client — where the thing being waited on actually is.
 - **A non-zero exit is a failure,** and the tool's stderr is handed to the model
   so it can react rather than retry blindly.
+- **A parallel group is answered as a whole.** When a reply asks for several
+  tools at once they run concurrently, but the next request waits for the last
+  of them: one unanswered `tool_call_id` makes providers reject the entire
+  conversation, not the missing part.
 
 Because the harness only runs what the config names, **safety is the tool's job**.
 The read-only SQL tool is read-only because its DSN says so, not because the
