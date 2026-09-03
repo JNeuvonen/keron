@@ -28,14 +28,15 @@ would mean a budget the author believes is set simply is not.
 
 ## Fields
 
-Relative paths resolve against the directory holding the config file.
+Paths are absolute. `${HARNESS_HOME}` expands to this run's home, so a file inside
+it does not need a machine-specific prefix. A relative path is rejected.
 
 | Field | Type | Required | Status | Notes |
 |---|---|---|---|---|
 | `models` | object[] | yes | live | Endpoints, tried in order. See below. |
 | `agent_role` | string | yes | live | A role held by the home's prompt library. |
 | `context` | object | no | parsed | Fetches dynamic context at run start. See below. |
-| `compaction` | object | no | parsed | When and how to prune. See below. |
+| `compaction` | object | no | live | When and how to prune. See below. |
 | `executables` | object | when a tool runs something | live | Named programs. See below. |
 | `env` | object | no | live | Values handed to tools that ask for them. See below. |
 | `budget.tokens` | int | yes | parsed | Checked before the call that would spend them. |
@@ -43,9 +44,11 @@ Relative paths resolve against the directory holding the config file.
 | `budget.wall_clock_seconds` | int | yes | parsed | |
 | `budget.max_turns` | int | no | live | Omit or 0 for no cap — then a tool must set `ends_loop`. Also accepted top-level as `max_turns`. |
 | `tools[]` | array | yes | live | At least one. |
+| `logging` | bool | no | live | Write `transcript.jsonl` under `runs/`. Default `true`. `false` skips creating the run directory. |
 
-**Status** — `live` means the loader uses it today; `parsed` means it is validated
-and available on `Config` but nothing consumes it yet, because there is no loop.
+**Status** — `live` means the loader uses it today and the loop consumes it;
+`parsed` means it is validated and available on `Config` but nothing consumes it
+yet.
 
 ## The harness home
 
@@ -54,7 +57,8 @@ Everything the harness owns on disk lives in one directory:
 ```
 ~/.harness/
 ├── prompts_library/     every prompt a run or a subagent may name
-└── runs/                transcripts
+└── runs/{role}/{id}/
+    └── transcript.jsonl   append-only: header, then each message and turn
 ```
 
 **Tools run with the home as their working directory.** One home per customer is
@@ -68,9 +72,19 @@ config** — a config gets committed and shared, and a home is a property of the
 machine it runs on, not of the run. Setting `home` in a config is rejected as an
 unknown field.
 
-Runs are written to `runs/` under the home. There is no config field for it — a
-run's output is the harness's own, and a config that could redirect it is a
-config that can scatter the audit trail.
+Runs are written to `runs/` under the home. There is no field for redirecting
+them — a config that could scatter the audit trail is a config that will.
+`logging` (default true) only turns writing off; it does not choose a path.
+
+Each agent owns `{role}/{id}/transcript.jsonl` when logging is on. The first line
+is a header with the tool schemas and model ids — the unchanging envelope of
+every request.
+Everything after that is new: a message as it enters the conversation, a turn
+outcome, or a stop. Every record carries `ts`, Unix milliseconds UTC+0, taken
+when the event is recorded — not when it hits disk. What the model saw on turn N
+is the header's tools plus every message above that turn. Reasoning is stored on
+the assistant message and omitted from the next request, the same way the
+provider already treats it.
 
 ### Roles
 
@@ -96,7 +110,7 @@ the contents of one directory.
 
 ```json
 "context": {
-  "exec": ["python", "context/chart_of_accounts.py"],
+  "exec": ["python", "${HARNESS_HOME}/context/chart_of_accounts.py"],
   "env": ["CLIENT_ID", "PERIOD"],
 }
 ```
@@ -125,9 +139,45 @@ against a chart of accounts it could not read is worse than no run at all.
   "threshold": 0.75,
   "tool_output_max_chars": 2000,
   "protect_recent_messages": 8,
-  "protect_leading_messages": 4
+  "protect_leading_messages": 4,
+  "target_compaction_rate": 0.5,
+  "compactor_role": "compactor",
+  "compactor_model": "cheap"
 }
 ```
+
+**With a `compactor_role`, compaction summarizes rather than truncates.** That is
+the difference between compression and retention: truncation cuts by position, so
+a query returning two hundred rows keeps the first fifty regardless of which one
+mattered. The model has already read those results and acted on them — it knows
+which facts survived contact. A summary keeps what was *learned*, not what was
+received.
+
+`target_compaction_rate` is the share of the transcript one compaction folds into
+a summary. A rate rather than a target utilization: it does not depend on window
+size, and it bounds the scope of a single compaction, so one expensive call buys
+predictable room instead of leaving the run oscillating at the threshold.
+
+What survives, and why:
+
+| | |
+|---|---|
+| System prompt | Untouched. It is the cached prefix. |
+| The task | Verbatim, always. A summary can reconstruct what was *done*; nothing reconstructs what was *asked*. |
+| User messages in the folded span | Verbatim, for the same reason. |
+| Assistant turns and tool results | Replaced by one summary. |
+| The recent tail | Untouched — the working state the agent is mid-way through using. |
+
+Cuts land on **turn boundaries**. An assistant message and the tool results
+answering it are one unit: orphan a `tool_call_id` and the provider rejects the
+request outright.
+
+The summary is marked, so a later compaction folds an earlier one in rather than
+stacking them, and it is re-injected with provenance — telling the model another
+model produced it — so it is not read as an instruction.
+
+`compactor_role` absent means truncation only. The intelligent tier is opt-in,
+because what is worth keeping is the consumer's knowledge and not the harness's.
 
 When a request's prompt reaches `threshold` of the model's `context_tokens`, the
 oldest tool results are truncated. Tool output dominates a long run — two hundred
@@ -146,12 +196,13 @@ one, and it happens once per message.
 
 Pruning is deterministic and costs no tokens, which matters precisely when a run
 is near its limit. If there is nothing left to cut and the prompt is already past
-the window, the run stops as `ContextExhausted` rather than sending a request that
+the window, the run stops as `context_exhausted` rather than sending a request that
 can only fail.
 
-The token count comes from the provider's own accounting on the previous
-response, not from a tokenizer of ours — a second opinion could disagree with the
-thing actually enforcing the limit.
+The token count is the harness's: it tokenizes the request it is about to send
+(message contents, tool calls, tool schemas) with an in-process cl100k BPE.
+`context_tokens` is interpreted in those units. The provider's `usage` is recorded
+on the transcript and is not consulted.
 
 ### `models`
 
@@ -184,8 +235,10 @@ request body. That is where anything provider-specific goes — a beta header,
 `reasoning_effort`, `temperature` — so the harness needs no field per vendor and
 no top-level `effort` or `betas`.
 
-`context_tokens` is the endpoint's window, per model because it varies by an
-order of magnitude between them, and it is what compaction measures against.
+`context_tokens` is the window compaction measures against, per model because it
+varies by an order of magnitude between them. The harness counts the request in
+its own tokenizer's units; a consumer whose endpoint disagrees sets a lower
+window or threshold.
 
 `api_key_env` **names the variable holding the key, never the key.** It must
 resolve, by the same rule as a tool's environment.
@@ -213,14 +266,14 @@ PATH lookup**, deliberately: PATH is how a tool silently runs a different
 interpreter than the one you tested against. An unresolvable name is an error
 listing what is declared.
 
-**Any argument containing a `/` is a path** — resolved against the config file's
-directory and required to exist. Everything else passes through untouched, so
-flags and literals are safe. A bare `foo.py` beside the config is *not* treated as
-a path; write `./foo.py`.
+**Any argument containing a `/` or `${HARNESS_HOME}` is a path** — it must be
+absolute after expansion, and required to exist. `${HARNESS_HOME}` is this run's
+home. Unknown `${…}` interpolations are rejected. Everything else passes through
+untouched, so flags and literals are safe. A bare `foo.py` is *not* treated as a
+path.
 
 ```json
-"exec": ["python", "tools/postgres_query.py"]
-"exec": ["node", "./render.js"]
+"exec": ["python", "${HARNESS_HOME}/tools/postgres_query.py"]
 "exec": ["/usr/bin/rg", "--json"]
 ```
 
@@ -265,14 +318,21 @@ the child's environment rather than fail.
 | `env` | string[] | no | Names pulled from the harness's own environment, for this tool only. The config's `env` arrives regardless. |
 | `max_output_bytes` | int | no | Default 1 MiB. |
 
-**`ends_loop` is independent of having something to run.** A bare `work_complete`
+**`ends_loop` is independent of having something to run.** A bare `finish_task_and_quit`
 ends the run without executing anything; a `submit_filing` could run and then end.
 A tool with no `exec` and no `ends_loop` is inert — almost always a forgotten
-script path — and is rejected.
+script path — and is rejected, except `sleep`, which the harness implements as a
+timer.
+
+**`sleep` and `finish_task_and_quit` are required.** `load_config` fails if either name is
+missing. The consumer writes their descriptions (what the model reads); the
+harness implements them. `sleep` has no `exec` and must not set `ends_loop`.
+`finish_task_and_quit` sets `ends_loop` and has no `exec`. Other tools may also set
+`ends_loop`.
 
 **When `max_turns` is omitted the model decides when to stop**, so at least one
-tool it is allowed to call must set `ends_loop`. Otherwise the run could only end
-by exhausting a budget, which is a timeout dressed up as a completion.
+tool it is allowed to call must set `ends_loop`. A required `finish_task_and_quit` always
+satisfies that.
 
 ### Tool protocol
 

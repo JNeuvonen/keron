@@ -5,20 +5,19 @@
 
 namespace Harness {
 
-AgenticLoop::AgenticLoop(const Config& config) : config_(config) {}
+AgenticLoop& AgenticLoop::instance() {
+  static AgenticLoop loop;
+  return loop;
+}
 
-AgenticLoop::~AgenticLoop() = default;
+void AgenticLoop::run_agent(const Config& config, const std::string& task) {
+  root_agent_ = std::make_unique<Agent>(config, config.agent_role, task);
 
-void AgenticLoop::run_agent(const std::string& task) {
-  root_agent_ = std::make_unique<Agent>(config_, config_.agent_role, task);
-
-  // A tick: step whatever is not already working, and wait. step() returns
-  // immediately, so this thread stays free for the subagent tree that will hang
-  // off the root.
-  while (!root_agent_->is_stop_hit()) {
-    root_agent_->step(agent_work_pool_);
+  while (!root_agent_->halted()) {
+    root_agent_->schedule_step();
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
   }
+  wait_log_writes();
 }
 
 }  // namespace Harness

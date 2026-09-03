@@ -52,7 +52,7 @@ BaseUrl split_base_url(const std::string& base_url) {
 }
 
 const std::vector<std::string>& harness_primitives() {
-  static const std::vector<std::string> primitives{};
+  static const std::vector<std::string> primitives{"sleep", "finish_task_and_quit"};
   return primitives;
 }
 
@@ -120,7 +120,7 @@ std::expected<ChatResponse, ProviderError> parse_response(const std::string& bod
   return response;
 }
 
-std::expected<ChatResponse, ProviderError> Provider::call(const ModelEndpoint& model,
+std::expected<ChatResponse, ProviderError> Provider::chat_endpoint(const ModelEndpoint& model,
                                                           const std::vector<ChatMessage>& messages,
                                                           const nlohmann::json& tools) const {
   const BaseUrl url = split_base_url(model.base_url);
@@ -163,7 +163,7 @@ std::expected<ChatResponse, ProviderError> Provider::chat(const std::vector<Chat
                                                           const nlohmann::json& tools) const {
   ProviderError last{"no models configured", {}, 0};
   for (const ModelEndpoint& model : config_.models) {
-    auto response = call(model, messages, tools);
+    auto response = chat_endpoint(model, messages, tools);
     if (response) return response;
     last = response.error();
   }

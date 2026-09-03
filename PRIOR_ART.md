@@ -142,13 +142,19 @@ a **single** user message. Splitting them across messages does not error — it
 silently teaches the model to stop making parallel calls. `run_loop` currently
 appends one message per result and needs fixing before the provider lands.
 
+**Compaction count.** The SDK (and our first SPEC draft) used the provider's
+`prompt_tokens`. We count the request ourselves with an in-process tokenizer.
+A second opinion from the endpoint can disagree, but it cannot decide whether
+we send: a local count is the only way to prune before a call that would fail,
+and it is the same for every endpoint in the fallback list.
+
 **C++ has no official Anthropic SDK.** The provider will be raw HTTP against
 `/v1/messages`, which is supported and documented, but it means the request
 shape, retries and error taxonomy are ours to maintain.
 
 ## When to re-read
 
-Before adding subagents, before wiring compaction, and whenever a field here
-looks like it has drifted. The SDK is the closest thing to a reference
-implementation of an agent loop that Anthropic publishes; the reason to diverge
-should be written down each time, in this file.
+Before adding subagents, and whenever a field here looks like it has drifted.
+The SDK is the closest thing to a reference implementation of an agent loop that
+Anthropic publishes; the reason to diverge should be written down each time, in
+this file.

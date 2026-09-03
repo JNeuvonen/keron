@@ -38,17 +38,34 @@ struct ModelEndpoint {
   // other provider knob goes, for the same reason.
   nlohmann::json params;
 
-  // The endpoint's context window. Per model because it varies by an order of
-  // magnitude between them, and compaction is measured against it.
+  // The endpoint's context window in the harness tokenizer's units. Per model
+  // because it varies by an order of magnitude between them, and compaction
+  // measures the request against it before sending.
   std::int64_t context_tokens = 0;
 };
 
-// When the transcript approaches the window, old tool results are truncated
-// oldest-first. Tool output dominates a long run — two hundred query results
-// dwarf any prompt — so pruning them buys the most room for the least loss.
+// When the request the harness is about to send reaches threshold of the
+// model's context_tokens, old tool results are truncated oldest-first. The
+// count is ours — count_tokens of the payload — not the provider's usage.
 struct Compaction {
-  // Fraction of the model's context_tokens at which pruning starts.
+  // Fraction of the model's context_tokens at which compaction starts.
   double threshold = 0.75;
+
+  // How much of the transcript one compaction folds into a summary. A rate
+  // rather than a target utilization: it is independent of window size and
+  // bounds the scope of a single compaction, so one expensive call buys a
+  // predictable amount of room instead of leaving the run oscillating at the
+  // threshold.
+  double target_compaction_rate = 0.5;
+
+  // A role in the prompt library that writes the summary. Absent means
+  // truncation only — the intelligent tier is opt-in, because what is worth
+  // keeping is the consumer's knowledge and not the harness's.
+  std::string compactor_role;
+
+  // Which declared endpoint writes it. Empty uses the run's own chain;
+  // summarizing a hundred thousand tokens on the expensive model is waste.
+  std::string compactor_model;
 
   // What a pruned tool result is cut down to.
   std::size_t tool_output_max_chars = 2000;
@@ -98,17 +115,18 @@ struct Executable {
 // One tool the model may call.
 //
 // `ends_loop` marks a tool whose call terminates the run. It is orthogonal to
-// having something to execute: a bare `work_complete` ends without running
-// anything, while a `submit_filing` could run and then end. A tool with nothing
-// to execute and no `ends_loop` would do nothing at all, so it is rejected.
+// having something to execute: a bare `finish_task_and_quit` ends without running anything,
+// while a `submit_filing` could run and then end. A tool with nothing to execute
+// and no `ends_loop` would do nothing at all, so it is rejected — except `sleep`,
+// which the harness implements as a timer.
 struct ToolSpec {
   std::string name;
   std::string description;
   nlohmann::json input_schema;
 
   // argv. The first element is either an absolute path or a name declared in
-  // Config::executables. Any element containing a '/' is a path: resolved
-  // against the config file's directory and required to exist.
+  // Config::executables. Any element containing a '/' or ${HARNESS_HOME} is a
+  // path: it must be absolute after expansion, and required to exist.
   std::vector<std::string> exec;
 
   // Names pulled from the harness's own environment, for this tool only. The
@@ -180,7 +198,11 @@ struct Config {
   Budget budget;
   std::vector<ToolSpec> tools;
 
-  std::filesystem::path base_dir;  // relative paths resolve against the config file
+  // Whether the run writes transcript.jsonl under runs/. On by default: omitting
+  // the field keeps the audit trail. false skips creating the directory at all.
+  bool logging = true;
+
+  std::filesystem::path base_dir;  // directory holding the config file
 
   const ToolSpec* find_tool(std::string_view name) const;
   const ModelEndpoint* primary_model() const {
@@ -247,6 +269,7 @@ inline void to_json(nlohmann::json& j, const Config& config) {
        {"env", config.env},
        {"budget", config.budget},
        {"tools", config.tools},
+       {"logging", config.logging},
        {"base_dir", config.base_dir.string()}};
 }
 

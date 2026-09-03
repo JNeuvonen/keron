@@ -3,12 +3,15 @@
 #include <harness/chat.h>
 #include <harness/config.h>
 #include <harness/provider.h>
-#include <harness/thread_pool.h>
+#include <harness/run_log.h>
+#include <harness/subprocess.h>
 
 #include <atomic>
 #include <chrono>
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace Harness {
@@ -24,27 +27,50 @@ class Agent {
   Agent(const Agent&) = delete;
   Agent& operator=(const Agent&) = delete;
 
-  void step(ThreadPool& thread_pool);
-  bool is_working() const { return working_.load(); }
+  void schedule_step();
+  bool step_in_progress() const { return step_in_progress_.load(); }
 
-  bool is_stop_hit() const { return is_stop_hit_.load(); }
+  bool halted() const { return halted_.load(); }
+  const std::string& stop_reason() const { return stop_reason_; }
 
   const std::vector<ChatMessage>& transcript() const { return transcript_; }
   int turns() const { return turns_; }
+  const std::filesystem::path& run_dir() const { return log_.run_dir(); }
+  std::size_t in_flight_count() const { return in_flight_tools_.size(); }
 
  private:
-  void step_impl(ThreadPool& thread_pool);
-  void run_model_call();
+  struct InFlightTool {
+    std::string tool_call_id;
+    std::string name;
+    bool ends_loop = false;
+    std::optional<SubprocessHandle> child;
+    std::optional<std::chrono::steady_clock::time_point> sleep_until;
+    double sleep_seconds = 0;
+    std::string content;
+    bool finished = false;
+  };
+
+  void run_step();
+  void step_agent();
+  bool halt_if_over_budget();
+  void collect_finished_tools();
+  void dispatch_tools(const std::vector<ToolCall>& calls);
+  void push_message(ChatMessage message);
+  void halt(std::string_view reason);
+
   const Config& config_;
   Provider provider_;
   std::string role_;
+  RunLog log_;
   std::vector<ChatMessage> transcript_;
   std::vector<std::unique_ptr<Agent>> subagents_;
+  std::vector<InFlightTool> in_flight_tools_;
 
   // Atomics are not movable, so an Agent is neither copied nor moved. It is held
   // through unique_ptr wherever it needs to live in a container.
-  std::atomic<bool> working_{false};
-  std::atomic<bool> is_stop_hit_{false};
+  std::atomic<bool> step_in_progress_{false};
+  std::atomic<bool> halted_{false};
+  std::string stop_reason_;
 
   int turns_ = 0;
   std::chrono::steady_clock::time_point started_ = std::chrono::steady_clock::now();

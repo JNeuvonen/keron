@@ -43,8 +43,11 @@ These are load-bearing. Breaking one is how this stops being generic.
    comparable system, and most of the others follow from it.
 
    The carve-out is **harness primitives**: things that act on the harness's own
-   state, which a subprocess physically cannot reach. Spawning a subagent is the
-   real case. Ending a run is already declarative via `ends_loop`.
+   state, which a subprocess physically cannot reach. They are **declared in the
+   config** (description and schema are the consumer's) and **implemented by the
+   harness**. `load_config` fails if they are missing. `sleep` is a timer on this
+   agent. `finish_task_and_quit` stops the run (`ends_loop` is still the field; `finish_task_and_quit` is
+   the required tool that sets it). Spawning a subagent is the remaining case.
 
    The test is not "would most consumers want it" — it is **"could a consumer
    implement it as a subprocess"**. `bash` could, in five lines, so it is not

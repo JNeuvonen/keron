@@ -25,11 +25,13 @@
   "context": {
     "exec": [
       "python",
-      "examples/context/chart_of_accounts.py"
+      "${HARNESS_HOME}/context/chart_of_accounts.py"
     ]
   },
   "compaction": {
     "threshold": 0.75,
+    "target_compaction_rate": 0.5,
+    "compactor_role": "compactor",
     "tool_output_max_chars": 2000,
     "protect_recent_messages": 8
   },
@@ -71,7 +73,7 @@
       "max_output_bytes": 1000000,
       "exec": [
         "python",
-        "examples/tools/postgres_query.py"
+        "${HARNESS_HOME}/tools/postgres_query.py"
       ]
     },
     {
@@ -92,11 +94,27 @@
       "strict": true,
       "exec": [
         "python",
-        "examples/tools/fetch_document.py"
+        "${HARNESS_HOME}/tools/fetch_document.py"
       ]
     },
     {
-      "name": "work_complete",
+      "name": "sleep",
+      "description": "Pause this agent for N seconds. In-flight subprocesses keep running. Call this when you have started a long-running tool and have nothing else to dispatch.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "seconds": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "seconds"
+        ]
+      }
+    },
+    {
+      "name": "finish_task_and_quit",
       "description": "Signal that the work is finished. Takes a short summary.",
       "input_schema": {
         "type": "object",

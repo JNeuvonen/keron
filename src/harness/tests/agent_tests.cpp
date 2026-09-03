@@ -1,0 +1,503 @@
+#include <harness/agent.h>
+#include <harness/agentic_loop.h>
+#include <harness/provider.h>
+
+#include <httplib.h>
+
+#include <chrono>
+#include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "check.h"
+
+using namespace Harness;
+
+namespace {
+
+std::filesystem::path fixtures() { return std::filesystem::path(FIXTURE_DIR); }
+
+Config load_into_temp_home() {
+  auto loaded = load_config(fixtures() / "config.json", fixtures() / "harness_home");
+  if (!loaded) {
+    check::expect(false, "fixture config: " + loaded.error().message);
+    return Config{};
+  }
+  static int n = 0;
+  loaded->home = std::filesystem::temp_directory_path() / "genericharness_agent_tests" /
+                 std::to_string(++n);
+  std::filesystem::create_directories(loaded->home);
+  return *loaded;
+}
+
+std::string read_file(const std::filesystem::path& path) {
+  std::ifstream in(path);
+  return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+std::vector<nlohmann::json> read_jsonl(const std::filesystem::path& path) {
+  std::ifstream in(path);
+  std::vector<nlohmann::json> records;
+  std::string line;
+  while (std::getline(in, line)) {
+    if (line.empty()) continue;
+    records.push_back(nlohmann::json::parse(line));
+  }
+  return records;
+}
+
+std::filesystem::path transcript_path(const Agent& agent) {
+  return agent.run_dir() / "transcript.jsonl";
+}
+
+void wait_until_idle(const Agent& agent) {
+  for (int i = 0; i < 200; ++i) {
+    if (!agent.step_in_progress()) {
+      AgenticLoop::instance().wait_log_writes();
+      return;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  check::expect(false, "agent did not finish");
+}
+
+void run_until_stop(Agent& agent) {
+  for (int i = 0; i < 400; ++i) {
+    if (agent.halted()) {
+      AgenticLoop::instance().wait_log_writes();
+      return;
+    }
+    agent.schedule_step();
+    wait_until_idle(agent);
+  }
+  check::expect(false, "agent did not stop");
+}
+
+std::string tool_reply(const std::string& calls_json) {
+  return std::string(R"({"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant",)") +
+         R"("content":null,"tool_calls":)" + calls_json +
+         R"(}}],"usage":{"prompt_tokens":1,"completion_tokens":1}})";
+}
+
+std::string echo_call(const std::string& id, int x) {
+  return R"({"id":")" + id +
+         R"(","type":"function","function":{"name":"echo","arguments":"{\"x\":)" +
+         std::to_string(x) + R"(}"}})";
+}
+
+std::string finish_task_and_quit_reply() {
+  return tool_reply(
+      R"([{"id":"done","type":"function","function":{"name":"finish_task_and_quit","arguments":"{}"}}])");
+}
+
+struct ScriptedModel {
+  httplib::Server server;
+  std::vector<std::string> replies;
+  std::vector<std::string> requests;
+  std::size_t next = 0;
+  std::thread serving;
+  int port = 0;
+
+  explicit ScriptedModel(std::vector<std::string> bodies) : replies(std::move(bodies)) {
+    server.Post("/v1/chat/completions", [this](const httplib::Request& req, httplib::Response& res) {
+      requests.push_back(req.body);
+      const std::string body = next < replies.size() ? replies[next++] : finish_task_and_quit_reply();
+      res.set_content(body, "application/json");
+    });
+    port = server.bind_to_any_port("127.0.0.1");
+    serving = std::thread([this] { server.listen_after_bind(); });
+  }
+
+  ~ScriptedModel() {
+    server.stop();
+    if (serving.joinable()) serving.join();
+  }
+
+  void point(Config& config) const {
+    config.models[0].base_url = "http://127.0.0.1:" + std::to_string(port) + "/v1";
+  }
+};
+
+void flush_logs() { AgenticLoop::instance().wait_log_writes(); }
+
+void the_constructor_writes_header_system_and_user_once() {
+  const Config config = load_into_temp_home();
+  const Agent agent(config, config.agent_role, "do the thing");
+  flush_logs();
+
+  check::expect_eq(agent.run_dir().parent_path().filename().string(), config.agent_role,
+                   "runs are grouped by role");
+  check::expect_eq(agent.run_dir().parent_path().parent_path().filename().string(), std::string("runs"),
+                   "under the home's runs directory");
+  check::expect(std::filesystem::is_regular_file(transcript_path(agent)),
+                "transcript.jsonl is created before any model call");
+
+  const auto records = read_jsonl(transcript_path(agent));
+  check::expect_eq(records.size(), std::size_t{3}, "header, system, user");
+  if (records.size() < 3) return;
+
+  check::expect_eq(records[0].at("type").get<std::string>(), std::string("header"), "header first");
+  check::expect_eq(records[0].at("role").get<std::string>(), config.agent_role, "role in header");
+  check::expect_eq(records[1].at("type").get<std::string>(), std::string("message"), "system");
+  check::expect_eq(records[1].at("role").get<std::string>(), std::string("system"), "system role");
+  check::expect_eq(records[2].at("type").get<std::string>(), std::string("message"), "user");
+  check::expect_eq(records[2].at("role").get<std::string>(), std::string("user"), "user role");
+  check::expect_eq(records[2].at("content").get<std::string>(), std::string("do the thing"),
+                   "the task is the first user message");
+
+  std::int64_t previous_ts = 0;
+  for (const auto& record : records) {
+    check::expect(record.contains("ts"), "every record is stamped");
+    if (!record.contains("ts")) continue;
+    const auto ts = record.at("ts").get<std::int64_t>();
+    check::expect(ts > 1'700'000'000'000, "ts is unix milliseconds UTC");
+    check::expect(ts >= previous_ts, "records are stamped in order");
+    previous_ts = ts;
+  }
+
+  int systems = 0;
+  for (const auto& record : records) {
+    if (record.value("type", "") == "message" && record.value("role", "") == "system") ++systems;
+  }
+  check::expect_eq(systems, 1, "system content appears once");
+}
+
+void a_failed_step_appends_without_rewriting_the_prefix() {
+  const Config config = load_into_temp_home();
+  Agent agent(config, config.agent_role, "do the thing");
+  flush_logs();
+  const std::string prefix = read_file(transcript_path(agent));
+  check::expect(!prefix.empty(), "constructor wrote a prefix");
+
+  agent.schedule_step();
+  wait_until_idle(agent);
+
+  const std::string after = read_file(transcript_path(agent));
+  check::expect(after.size() > prefix.size(), "the step appended");
+  check::expect(after.compare(0, prefix.size(), prefix) == 0,
+                "the original lines are byte-identical");
+
+  const auto records = read_jsonl(transcript_path(agent));
+  check::expect(records.size() >= 5, "prefix plus turn and stop");
+  bool saw_error_turn = false;
+  bool saw_stop = false;
+  std::int64_t previous_ts = 0;
+  for (const auto& record : records) {
+    check::expect(record.contains("ts"), "every record is stamped");
+    if (record.contains("ts")) {
+      const auto ts = record.at("ts").get<std::int64_t>();
+      check::expect(ts >= previous_ts, "records are stamped in order");
+      previous_ts = ts;
+    }
+    if (record.value("type", "") == "turn" && record.contains("error")) saw_error_turn = true;
+    if (record.value("type", "") == "stop" &&
+        record.value("reason", "") == "provider_error") {
+      saw_stop = true;
+    }
+  }
+  check::expect(saw_error_turn, "a failed call is a turn with error");
+  check::expect(saw_stop, "and a provider_error stop");
+  check::expect(agent.halted(), "the agent stops rather than retry");
+}
+
+void the_prefix_reconstructs_what_the_model_would_see() {
+  const Config config = load_into_temp_home();
+  Agent agent(config, config.agent_role, "do the thing");
+  flush_logs();
+
+  agent.schedule_step();
+  wait_until_idle(agent);
+
+  const auto records = read_jsonl(transcript_path(agent));
+  check::expect(!records.empty(), "the transcript has records");
+  if (records.empty()) return;
+
+  check::expect_eq(records[0].at("type").get<std::string>(), std::string("header"),
+                   "header is first");
+  const nlohmann::json tools = records[0].at("tools");
+
+  nlohmann::json messages = nlohmann::json::array();
+  bool found_turn = false;
+  for (std::size_t i = 1; i < records.size(); ++i) {
+    if (records[i].value("type", "") == "turn") {
+      found_turn = true;
+      break;
+    }
+    if (records[i].value("type", "") != "message") continue;
+    nlohmann::json message = records[i];
+    message.erase("type");
+    message.erase("ts");
+    messages.push_back(std::move(message));
+  }
+  check::expect(found_turn, "a turn marks what had been sent");
+
+  const ModelEndpoint* model = config.primary_model();
+  check::expect(model != nullptr, "the fixture has a model");
+  if (model == nullptr) return;
+
+  const nlohmann::json body = build_request(*model, agent.transcript(), tool_schemas(config.tools));
+  check::expect_eq(body.at("messages"), messages,
+                   "messages above the turn are what build_request would send");
+  check::expect_eq(body.at("tools"), tools, "and the header tools are the same envelope");
+}
+
+void logging_off_creates_no_run_directory() {
+  Config config = load_into_temp_home();
+  config.logging = false;
+  Agent agent(config, config.agent_role, "do the thing");
+  flush_logs();
+
+  check::expect(!agent.halted(), "turning logging off is not a failure");
+  check::expect(!std::filesystem::exists(transcript_path(agent)),
+                "no transcript.jsonl is written");
+  check::expect(!std::filesystem::exists(agent.run_dir()),
+                "and the run directory is not created");
+  check::expect_eq(agent.transcript().size(), std::size_t{2},
+                   "the in-memory transcript is still built");
+
+  agent.schedule_step();
+  wait_until_idle(agent);
+
+  check::expect(agent.halted(), "the dead endpoint still stops the run");
+  check::expect(!std::filesystem::exists(agent.run_dir()),
+                "a step still writes nothing");
+}
+
+void an_echo_tool_call_runs_the_fixture_script() {
+  ScriptedModel model({tool_reply("[" + echo_call("c1", 1) + "]"), finish_task_and_quit_reply()});
+  Config config = load_into_temp_home();
+  model.point(config);
+
+  Agent agent(config, config.agent_role, "do the thing");
+  run_until_stop(agent);
+
+  check::expect_eq(agent.stop_reason(), std::string("ends_loop"), "stops on finish_task_and_quit");
+  bool saw_echo = false;
+  for (const ChatMessage& message : agent.transcript()) {
+    if (message.role == "tool" && message.tool_call_id == "c1") {
+      saw_echo = true;
+      check::expect(message.content.find("\"x\":1") != std::string::npos,
+                    "echoed arguments reach the transcript");
+    }
+  }
+  check::expect(saw_echo, "the echo tool result is on the transcript");
+}
+
+void finish_task_and_quit_stops_without_a_child() {
+  ScriptedModel model({finish_task_and_quit_reply()});
+  Config config = load_into_temp_home();
+  model.point(config);
+
+  Agent agent(config, config.agent_role, "do the thing");
+  agent.schedule_step();
+  wait_until_idle(agent);
+  check::expect_eq(agent.in_flight_count(), std::size_t{1},
+                   "the signal sits on the vector until the next step wakes");
+
+  agent.schedule_step();
+  wait_until_idle(agent);
+
+  check::expect_eq(agent.in_flight_count(), std::size_t{0}, "then it is dropped");
+  check::expect_eq(agent.stop_reason(), std::string("ends_loop"), "calling it ends the run");
+  bool saw_signal = false;
+  for (const ChatMessage& message : agent.transcript()) {
+    if (message.role == "tool" && message.tool_call_id == "done") saw_signal = true;
+  }
+  check::expect(saw_signal, "the call is still recorded");
+}
+
+void exec_and_ends_loop_runs_then_stops() {
+  ScriptedModel model({tool_reply("[" + echo_call("c1", 7) + "]")});
+  Config config = load_into_temp_home();
+  model.point(config);
+  for (ToolSpec& tool : config.tools) {
+    if (tool.name == "echo") tool.ends_loop = true;
+  }
+
+  Agent agent(config, config.agent_role, "do the thing");
+  run_until_stop(agent);
+
+  check::expect_eq(agent.stop_reason(), std::string("ends_loop"), "stops after the child runs");
+  bool saw_echo = false;
+  for (const ChatMessage& message : agent.transcript()) {
+    if (message.role == "tool" && message.tool_call_id == "c1") {
+      saw_echo = true;
+      check::expect(message.content.find("\"x\":7") != std::string::npos, "the child ran");
+    }
+  }
+  check::expect(saw_echo, "result is on the transcript before the stop");
+}
+
+void parallel_calls_sit_on_the_agent_together() {
+  ScriptedModel model({tool_reply("[" + echo_call("c1", 1) + "," + echo_call("c2", 2) + "]"),
+                       finish_task_and_quit_reply()});
+  Config config = load_into_temp_home();
+  model.point(config);
+
+  Agent agent(config, config.agent_role, "do the thing");
+  agent.schedule_step();
+  wait_until_idle(agent);
+  check::expect_eq(agent.in_flight_count(), std::size_t{2},
+                   "both children live on the agent before the next step reaps them");
+
+  run_until_stop(agent);
+
+  std::vector<std::string> ids;
+  for (const ChatMessage& message : agent.transcript()) {
+    if (message.role == "tool" &&
+        (message.tool_call_id == "c1" || message.tool_call_id == "c2")) {
+      ids.push_back(message.tool_call_id);
+    }
+  }
+  check::expect_eq(ids.size(), std::size_t{2}, "both results are appended");
+  if (ids.size() == 2) {
+    check::expect_eq(ids[0], std::string("c1"), "in tool_calls order");
+    check::expect_eq(ids[1], std::string("c2"), "not completion order");
+  }
+}
+
+std::string sleep_call(const std::string& id, double seconds) {
+  return R"({"id":")" + id +
+         R"(","type":"function","function":{"name":"sleep","arguments":"{\"seconds\":)" +
+         std::to_string(seconds) + R"(}"}})";
+}
+
+void echo_and_sleep_sit_together() {
+  ScriptedModel model({tool_reply("[" + echo_call("c1", 1) + "," + sleep_call("s1", 0) + "]"),
+                       finish_task_and_quit_reply()});
+  Config config = load_into_temp_home();
+  model.point(config);
+
+  Agent agent(config, config.agent_role, "do the thing");
+  agent.schedule_step();
+  wait_until_idle(agent);
+  check::expect_eq(agent.in_flight_count(), std::size_t{2}, "echo and sleep are both on the vector");
+
+  run_until_stop(agent);
+  check::expect_eq(agent.stop_reason(), std::string("ends_loop"), "then the model is woken");
+
+  bool saw_echo = false;
+  bool saw_sleep = false;
+  for (const ChatMessage& message : agent.transcript()) {
+    if (message.role == "tool" && message.tool_call_id == "c1") {
+      saw_echo = true;
+      check::expect(message.content.find("\"x\":1") != std::string::npos, "echo JSON is the tool result");
+    }
+    if (message.role == "tool" && message.tool_call_id == "s1") {
+      saw_sleep = true;
+      check::expect(message.content.find("slept") != std::string::npos, "sleep reports the duration");
+    }
+  }
+  check::expect(saw_echo, "echo result");
+  check::expect(saw_sleep, "sleep result");
+}
+
+void sleep_waits_the_requested_duration() {
+  ScriptedModel model({tool_reply("[" + sleep_call("s1", 0.2) + "]"), finish_task_and_quit_reply()});
+  Config config = load_into_temp_home();
+  model.point(config);
+
+  Agent agent(config, config.agent_role, "do the thing");
+  const auto started = std::chrono::steady_clock::now();
+  run_until_stop(agent);
+  const auto elapsed = std::chrono::steady_clock::now() - started;
+
+  check::expect_eq(agent.stop_reason(), std::string("ends_loop"), "then finish_task_and_quit stops the run");
+  check::expect(elapsed >= std::chrono::milliseconds(200), "the harness waited the requested seconds");
+  bool saw_sleep = false;
+  for (const ChatMessage& message : agent.transcript()) {
+    if (message.role == "tool" && message.tool_call_id == "s1") {
+      saw_sleep = true;
+      check::expect(message.content.find("slept") != std::string::npos, "sleep result is on the transcript");
+    }
+  }
+  check::expect(saw_sleep, "sleep result");
+}
+
+void sleep_rejects_a_bad_seconds() {
+  ScriptedModel model({tool_reply("[" +
+                                 std::string(R"({"id":"s1","type":"function","function":{"name":"sleep","arguments":"{}"}})") +
+                                 "]"),
+                       finish_task_and_quit_reply()});
+  Config config = load_into_temp_home();
+  model.point(config);
+
+  Agent agent(config, config.agent_role, "do the thing");
+  run_until_stop(agent);
+
+  check::expect_eq(agent.stop_reason(), std::string("ends_loop"), "the run continues after a bad sleep");
+  bool saw_error = false;
+  for (const ChatMessage& message : agent.transcript()) {
+    if (message.role == "tool" && message.tool_call_id == "s1") {
+      saw_error = true;
+      check::expect(message.content.find("seconds") != std::string::npos, "the error names seconds");
+    }
+  }
+  check::expect(saw_error, "bad sleep is posted as a tool result");
+}
+
+void a_large_tool_result_is_truncated_on_the_next_request() {
+  ScriptedModel model({tool_reply(
+                           R"([{"id":"c1","type":"function","function":{"name":"big","arguments":"{}"}}])"),
+                       finish_task_and_quit_reply()});
+  Config config = load_into_temp_home();
+  model.point(config);
+  config.compaction.threshold = 0.5;
+  config.compaction.tool_output_max_chars = 80;
+  config.compaction.protect_leading_messages = 0;
+  config.compaction.protect_recent_messages = 0;
+  config.models[0].context_tokens = 8000;
+  for (ToolSpec& tool : config.tools) {
+    if (tool.name == "big") tool.max_output_bytes = 500000;
+  }
+
+  Agent agent(config, config.agent_role, "do the thing");
+  run_until_stop(agent);
+
+  check::expect(model.requests.size() >= 2, "two chats: before and after the tool");
+  if (model.requests.size() < 2) return;
+
+  const auto second = nlohmann::json::parse(model.requests[1]);
+  bool saw_truncated = false;
+  bool saw_full_blob = false;
+  for (const auto& message : second.at("messages")) {
+    if (message.value("role", "") != "tool") continue;
+    const std::string content = message.value("content", "");
+    if (content.find("[truncated]") != std::string::npos) saw_truncated = true;
+    if (content.find(std::string(1000, 'x')) != std::string::npos) saw_full_blob = true;
+  }
+  check::expect(saw_truncated, "the second request carries the truncated tool result");
+  check::expect(!saw_full_blob, "the original blob is not on the wire");
+
+  bool logged = false;
+  for (const auto& record : read_jsonl(transcript_path(agent))) {
+    if (record.value("type", "") == "compact") logged = true;
+  }
+  check::expect(logged, "a compact record is appended");
+}
+
+}  // namespace
+
+int main() {
+  ::setenv("HARNESS_TEST_ALLOWED", "visible", 1);
+  ::setenv("HARNESS_TEST_KEY", "not-a-real-key", 1);
+
+  the_constructor_writes_header_system_and_user_once();
+  a_failed_step_appends_without_rewriting_the_prefix();
+  the_prefix_reconstructs_what_the_model_would_see();
+  logging_off_creates_no_run_directory();
+  an_echo_tool_call_runs_the_fixture_script();
+  finish_task_and_quit_stops_without_a_child();
+  exec_and_ends_loop_runs_then_stops();
+  parallel_calls_sit_on_the_agent_together();
+  echo_and_sleep_sit_together();
+  sleep_waits_the_requested_duration();
+  sleep_rejects_a_bad_seconds();
+  a_large_tool_result_is_truncated_on_the_next_request();
+  return check::report("agent");
+}

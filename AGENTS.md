@@ -27,8 +27,9 @@ child's stdin and reads a JSON result from its stdout.
 - **There is no deadline.** A tool that needs one sets it on its own call, where
   the thing being waited on is.
 - **A tool with neither `script` nor `exec` is a signal tool.** The loop records
-  the call and stops without executing anything. That is how a consumer expresses
-  `work_complete` or `needs_human` without the harness knowing what those mean.
+  the call and stops without executing anything. `finish_task_and_quit` is the required
+  signal that ends the run; a consumer can still declare others (`needs_human`)
+  with `ends_loop`.
 
 Because the harness only ever executes what the config names, **safety is the
 tool's job**. A read-only SQL tool is read-only because its DSN says so, not
@@ -60,22 +61,25 @@ what the loader accepts.
   "models": [{ "id": "opus", "base_url": "https://api.anthropic.com/v1",
                "wire_model_id": "claude-opus-5", "api_key_env": "ANTHROPIC_API_KEY" }],
   "agent_role": "bookkeeper",
-  "context": { "exec": ["python", "context/accounts.py"], "env": ["CLIENT_ID"] },
+  "context": { "exec": ["python", "${HARNESS_HOME}/context/accounts.py"], "env": ["CLIENT_ID"] },
   "executables": { "python": "/opt/venv/bin/python" },
   "max_turns": 40,
   "budget": { "tokens": 200000, "wall_clock_seconds": 900 },
   "tools": [
     { "name": "postgres_query", "description": "Read-only SQL.",
       "input_schema": { "type": "object" },
-      "exec": ["python", "tools/postgres_query.py"],
+      "exec": ["python", "${HARNESS_HOME}/tools/postgres_query.py"],
       "env": ["TENANT_DSN"], "max_output_bytes": 1000000 },
-    { "name": "work_complete", "description": "Signal that the work is finished.",
+    { "name": "sleep", "description": "Pause this agent for N seconds.",
+      "input_schema": { "type": "object", "properties": { "seconds": { "type": "number" } },
+        "required": ["seconds"] } },
+    { "name": "finish_task_and_quit", "description": "Signal that the work is finished.",
       "ends_loop": true }
   ]
 }
 ```
 
-Relative paths resolve against the config file.
+Paths are absolute. `${HARNESS_HOME}` expands to this run's home.
 
 `load_config` checks everything it can reach before a run starts: every declared
 executable, every path argument, tool names, budgets, the prompt file. A run that
@@ -109,8 +113,33 @@ run touches in one place. The repo ships
 a working one:
 
 ```bash
-HARNESS_HOME=examples/harness_home harness EXAMPLE_SPEC.json
+HARNESS_HOME=$PWD/examples/harness_home harness EXAMPLE_SPEC.json
 ```
 
 C++23, CMake, Ninja. One dependency: nlohmann/json, fetched as a pinned release
 at configure time. No package manager.
+
+## Naming
+
+Names say why something exists, not how it is built. A reader who sees only
+the name and its call site should know the role and the effect.
+
+The vocabulary is already in the contract and [SPEC.md](SPEC.md). Reuse it.
+A C++ name that is the same concept as a config field keeps that field's
+name (`ends_loop`, `wire_model_id`, `api_key_env`). Do not invent a parallel
+set.
+
+Prefer `ModelEndpoint` over `Model`, `start_tool` / `run_tool` over a single
+`exec`, `halt` over `set_stop`, `load_config` over `parse`. Distinguish parse
+from validate, start from run, dispatch from collect, halt from return. Do
+not collapse those under `handle`, `process`, `do`, or `call`.
+
+Do not add `_impl`, `Utils`, `helper`, `manager`, `handler`, or `internal` to
+make a vague name unique. If the name needs a suffix to exist, the name is
+wrong. Generic mechanism names (`ThreadPool`, `submit`) are fine for
+genuinely generic pieces.
+
+Control flow should read as the run — load, assemble the prompt, chat,
+dispatch tools, collect results, halt — not get, process, impl, util.
+
+Existing names that fail this test are not a license to add more like them.

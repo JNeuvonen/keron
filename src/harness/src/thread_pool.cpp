@@ -17,6 +17,11 @@ ThreadPool::~ThreadPool() {
   cv_.notify_all();
 }
 
+void ThreadPool::wait_idle() {
+  std::unique_lock lock(mutex_);
+  idle_cv_.wait(lock, [this] { return jobs_.empty() && busy_ == 0; });
+}
+
 void ThreadPool::worker() {
   for (;;) {
     std::function<void()> job;
@@ -26,8 +31,14 @@ void ThreadPool::worker() {
       if (stop_ && jobs_.empty()) return;
       job = std::move(jobs_.front());
       jobs_.pop();
+      ++busy_;
     }
     job();
+    {
+      std::lock_guard lock(mutex_);
+      --busy_;
+      if (jobs_.empty() && busy_ == 0) idle_cv_.notify_all();
+    }
   }
 }
 

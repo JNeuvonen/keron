@@ -24,13 +24,14 @@ struct BaseUrl {
 
 BaseUrl split_base_url(const std::string& base_url);
 
-// Tools the harness itself provides, because they act on its own state and a
-// subprocess cannot reach them — spawning a subagent is the case this exists for.
+// Named tools the config must declare and the harness implements, because they
+// act on its own state and a subprocess cannot reach them. sleep is a timer;
+// finish_task_and_quit stops the run. A consumer writes the description the model reads.
 //
-// Empty today, and deliberately one list rather than registrations scattered
-// through the source: adding a primitive is a visible diff here, and a test pins
-// the contents. Anything a consumer could write as a subprocess does not belong,
-// however many consumers would want it.
+// Deliberately one list rather than names scattered through the source: adding
+// one is a visible diff here, and a test pins the contents. load_config fails
+// if either is missing. Anything a consumer could write as a subprocess does
+// not belong.
 const std::vector<std::string>& harness_primitives();
 
 // Tool declarations as the wire wants them.
@@ -52,9 +53,9 @@ class Provider {
                                                   const nlohmann::json& tools) const;
 
  private:
-  std::expected<ChatResponse, ProviderError> call(const ModelEndpoint& model,
-                                                  const std::vector<ChatMessage>& messages,
-                                                  const nlohmann::json& tools) const;
+  std::expected<ChatResponse, ProviderError> chat_endpoint(const ModelEndpoint& model,
+                                                          const std::vector<ChatMessage>& messages,
+                                                          const nlohmann::json& tools) const;
 
   const Config& config_;
 };

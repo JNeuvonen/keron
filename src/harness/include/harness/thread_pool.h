@@ -24,13 +24,17 @@ class ThreadPool {
   template <typename F>
   auto submit(F&& job) -> std::future<std::invoke_result_t<F>>;
 
+  void wait_idle();
+
  private:
   void worker();
 
   std::mutex mutex_;
   std::condition_variable cv_;
+  std::condition_variable idle_cv_;
   std::queue<std::function<void()>> jobs_;
   std::vector<std::jthread> threads_;
+  std::size_t busy_ = 0;
   bool stop_ = false;
 };
 

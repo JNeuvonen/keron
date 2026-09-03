@@ -23,6 +23,14 @@ FetchContent_Declare(httplib
 )
 FetchContent_MakeAvailable(httplib)
 
+# cl100k ranks for local prompt_tokens / compaction. Data file, not a tokenizer library.
+set(CL100K_RANKS "${CMAKE_BINARY_DIR}/cl100k_base.tiktoken")
+file(DOWNLOAD
+  "https://openaipublic.blob.core.windows.net/encodings/cl100k_base.tiktoken"
+  "${CL100K_RANKS}"
+  EXPECTED_HASH SHA256=223921b76ee99bde995b7ff738513eef100fb51d18c93597a113bcffe865b2a7
+)
+
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 find_package(Threads REQUIRED)
 

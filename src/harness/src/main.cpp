@@ -43,9 +43,9 @@ int main(int argc, char** argv) {
     return 2;
   }
 
-  Harness::AgenticLoop loop(*config);
-  loop.run_agent(task);
+  auto& loop = Harness::AgenticLoop::instance();
+  loop.run_agent(*config, task);
 
-  std::cerr << "(" << loop.root().turns() << " turns)\n";
+  std::cerr << loop.root().stop_reason() << " (" << loop.root().turns() << " turns)\n";
   return 0;
 }

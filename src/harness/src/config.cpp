@@ -1,10 +1,13 @@
 #include <harness/config.h>
+#include <harness/provider.h>
 
 #include <algorithm>
 #include <cstdlib>
 #include <fstream>
 #include <set>
 #include <sstream>
+#include <string>
+#include <string_view>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -49,9 +52,44 @@ bool program_runs(const std::string& path, const std::vector<std::string>& args)
   return WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
 
-std::filesystem::path resolve(const std::filesystem::path& base, const std::string& value) {
-  const std::filesystem::path path{value};
-  return path.is_absolute() ? path : base / path;
+bool is_path_argument(const std::string& value) {
+  return value.find('/') != std::string::npos ||
+         value.find("${HARNESS_HOME}") != std::string::npos;
+}
+
+// Config paths are absolute. ${HARNESS_HOME} is the only interpolation: it
+// becomes this run's canonical home so a committed spec can name files inside
+// it without a machine-specific prefix.
+std::expected<std::string, std::string> expand_path(const std::string& value,
+                                                    const std::filesystem::path& home) {
+  static constexpr std::string_view kHomeToken = "${HARNESS_HOME}";
+  std::string expanded = value;
+  const std::string home_text = home.string();
+  for (;;) {
+    const auto pos = expanded.find(kHomeToken);
+    if (pos == std::string::npos) break;
+    expanded.replace(pos, kHomeToken.size(), home_text);
+  }
+  if (expanded.find("${") != std::string::npos) {
+    return std::unexpected("unknown interpolation in '" + value + "'");
+  }
+  if (!std::filesystem::path(expanded).is_absolute()) {
+    return std::unexpected("must be an absolute path (got '" + value +
+                           "'); use ${HARNESS_HOME}/… for files in the home");
+  }
+  return expanded;
+}
+
+std::optional<std::string> expand_exec_paths(std::vector<std::string>& exec,
+                                             const std::filesystem::path& home,
+                                             const std::string& where) {
+  for (std::string& argument : exec) {
+    if (!is_path_argument(argument)) continue;
+    auto expanded = expand_path(argument, home);
+    if (!expanded) return where + " " + expanded.error();
+    argument = std::move(*expanded);
+  }
+  return std::nullopt;
 }
 
 // An unknown key is almost always a typo, and silently ignoring one means a
@@ -138,7 +176,7 @@ std::optional<std::string> validate_model(const ModelEndpoint& model, const Conf
 }
 
 std::expected<std::map<std::string, Executable>, std::string> parse_executables(
-    const nlohmann::json& document, const std::filesystem::path& base_dir) {
+    const nlohmann::json& document, const std::filesystem::path& home) {
   std::map<std::string, Executable> executables;
   if (!document.contains("executables")) return executables;
   if (!document["executables"].is_object()) {
@@ -162,7 +200,9 @@ std::expected<std::map<std::string, Executable>, std::string> parse_executables(
       return std::unexpected("executable '" + name + "' must be a string or an object");
     }
     if (executable.path.empty()) return std::unexpected("executable '" + name + "' needs a path");
-    executable.path = resolve(base_dir, executable.path).string();
+    auto expanded = expand_path(executable.path, home);
+    if (!expanded) return std::unexpected("executable '" + name + "' " + expanded.error());
+    executable.path = std::move(*expanded);
     executables.emplace(name, std::move(executable));
   }
   return executables;
@@ -184,7 +224,7 @@ std::optional<std::string> validate_executable(const std::string& name,
 // what cannot be read at all; whether the result makes sense is validate_tool's
 // job, so neither function has to do both badly.
 std::expected<ToolSpec, std::string> parse_tool(const nlohmann::json& entry,
-                                                const std::filesystem::path& base_dir) {
+                                                const std::filesystem::path& home) {
   if (!entry.is_object()) return std::unexpected(std::string("each tool must be an object"));
 
   static const std::set<std::string> kToolKeys{
@@ -211,12 +251,10 @@ std::expected<ToolSpec, std::string> parse_tool(const nlohmann::json& entry,
     return std::unexpected(std::string("tool '") + tool.name + "': " + error.what());
   }
 
-  // An element containing a '/' is a path; anything else is a name or a flag and
-  // is passed through untouched. One rule, no extension sniffing.
-  for (std::string& argument : tool.exec) {
-    if (argument.find('/') != std::string::npos) {
-      argument = resolve(base_dir, argument).string();
-    }
+  // An element containing a '/' or ${HARNESS_HOME} is a path; anything else is a
+  // name or a flag and is passed through untouched. One rule, no extension sniffing.
+  if (const auto problem = expand_exec_paths(tool.exec, home, "tool '" + tool.name + "'")) {
+    return std::unexpected(*problem);
   }
   return tool;
 }
@@ -276,9 +314,15 @@ std::optional<std::string> validate_tool(const ToolSpec& tool,
     }
   }
 
-  // A tool that runs nothing and ends nothing is inert, and almost certainly a
-  // forgotten script path rather than an intention.
-  if (tool.has_nothing_to_run() && !tool.ends_loop) {
+  if (tool.name == "sleep") {
+    if (!tool.exec.empty()) return where + " cannot have exec; the harness implements it";
+    if (tool.ends_loop) return where + " cannot set ends_loop";
+  } else if (tool.name == "finish_task_and_quit") {
+    if (!tool.ends_loop) return where + " must set ends_loop";
+    if (!tool.exec.empty()) return where + " cannot have exec";
+  } else if (tool.has_nothing_to_run() && !tool.ends_loop) {
+    // A tool that runs nothing and ends nothing is inert, and almost certainly a
+    // forgotten script path rather than an intention.
     return where + " has neither script nor exec, so it must set ends_loop";
   }
 
@@ -368,16 +412,24 @@ std::expected<Config, ConfigError> load_config(const std::filesystem::path& path
   static const std::set<std::string> kTopLevel{
       "models", "agent_role",
       "context", "compaction", "executables", "env", "budget", "max_turns",
-      "tools"};
+      "tools", "logging"};
   if (const auto problem = unknown_key(document, kTopLevel, "config")) return fail(*problem);
 
   Config config;
   config.base_dir = std::filesystem::absolute(path).parent_path();
 
-  config.home = home;
+  if (!home.is_absolute()) {
+    return fail("harness home must be an absolute path: " + home.string() +
+                " (got a relative path; set HARNESS_HOME to an absolute directory)");
+  }
   std::error_code code;
-  if (!std::filesystem::is_directory(config.home, code)) {
-    return fail("harness home is not a directory: " + config.home.string() +
+  if (!std::filesystem::is_directory(home, code)) {
+    return fail("harness home is not a directory: " + home.string() +
+                " (create it, or set HARNESS_HOME)");
+  }
+  config.home = std::filesystem::canonical(home, code);
+  if (code) {
+    return fail("harness home is not a directory: " + home.string() +
                 " (create it, or set HARNESS_HOME)");
   }
   if (!std::filesystem::is_directory(config.prompt_library(), code)) {
@@ -405,6 +457,11 @@ std::expected<Config, ConfigError> load_config(const std::filesystem::path& path
     config.role_prompt = buffer.str();
   }
   if (config.role_prompt.empty()) return fail("role prompt is empty: " + prompt_file.string());
+
+  if (document.contains("logging")) {
+    if (!document["logging"].is_boolean()) return fail("logging must be a boolean");
+    config.logging = document["logging"].get<bool>();
+  }
 
   if (document.contains("env")) {
     if (!document["env"].is_object()) return fail("env must be an object of name to value");
@@ -460,7 +517,7 @@ std::expected<Config, ConfigError> load_config(const std::filesystem::path& path
     config.models.push_back(std::move(*model));
   }
 
-  auto executables = parse_executables(document, config.base_dir);
+  auto executables = parse_executables(document, config.home);
   if (!executables) return fail(executables.error());
   config.executables = std::move(*executables);
   for (const auto& [name, executable] : config.executables) {
@@ -469,7 +526,7 @@ std::expected<Config, ConfigError> load_config(const std::filesystem::path& path
 
   std::set<std::string> seen;
   for (const auto& entry : document["tools"]) {
-    auto tool = parse_tool(entry, config.base_dir);
+    auto tool = parse_tool(entry, config.home);
     if (!tool) return fail(tool.error());
     if (const auto problem = validate_tool(*tool, config.executables)) return fail(*problem);
     for (const std::string& name : tool->env) {
@@ -488,13 +545,20 @@ std::expected<Config, ConfigError> load_config(const std::filesystem::path& path
     if (!seen.insert(tool->name).second) return fail("duplicate tool name: " + tool->name);
     config.tools.push_back(std::move(*tool));
   }
+  for (const std::string& name : harness_primitives()) {
+    if (config.find_tool(name) == nullptr) {
+      return fail("tool name '" + name + "' is required");
+    }
+  }
 
   if (document.contains("compaction")) {
     const auto& entry = document["compaction"];
     if (!entry.is_object()) return fail("compaction must be an object");
     static const std::set<std::string> kKeys{"threshold", "tool_output_max_chars",
                                              "protect_recent_messages",
-                                             "protect_leading_messages"};
+                                             "protect_leading_messages",
+                                             "target_compaction_rate", "compactor_role",
+                                             "compactor_model"};
     if (const auto problem = unknown_key(entry, kKeys, "compaction")) return fail(*problem);
 
     config.compaction.threshold = entry.value("threshold", 0.75);
@@ -502,6 +566,30 @@ std::expected<Config, ConfigError> load_config(const std::filesystem::path& path
         entry.value("tool_output_max_chars", std::size_t{2000});
     config.compaction.protect_recent_messages = entry.value("protect_recent_messages", 8);
     config.compaction.protect_leading_messages = entry.value("protect_leading_messages", 4);
+    config.compaction.target_compaction_rate = entry.value("target_compaction_rate", 0.5);
+    config.compaction.compactor_role = entry.value("compactor_role", "");
+    config.compaction.compactor_model = entry.value("compactor_model", "");
+
+    if (config.compaction.target_compaction_rate <= 0.0 ||
+        config.compaction.target_compaction_rate > 1.0) {
+      return fail("compaction.target_compaction_rate must be between 0 and 1");
+    }
+    if (!config.compaction.compactor_role.empty() &&
+        config.prompt_path(config.compaction.compactor_role + ".md").empty()) {
+      return fail("compaction.compactor_role names no role in the prompt library: '" +
+                  config.compaction.compactor_role + "'");
+    }
+    if (!config.compaction.compactor_model.empty()) {
+      const bool declared =
+          std::any_of(config.models.begin(), config.models.end(),
+                      [&](const ModelEndpoint& m) {
+                        return m.id == config.compaction.compactor_model;
+                      });
+      if (!declared) {
+        return fail("compaction.compactor_model names no declared model: '" +
+                    config.compaction.compactor_model + "'");
+      }
+    }
 
     if (config.compaction.threshold <= 0.0 || config.compaction.threshold > 1.0) {
       return fail("compaction.threshold must be between 0 and 1");
@@ -529,10 +617,8 @@ std::expected<Config, ConfigError> load_config(const std::filesystem::path& path
     if (entry.contains("env")) config.context.env = entry["env"].get<std::vector<std::string>>();
     config.context.max_output_bytes = entry.value("max_output_bytes", std::size_t{256 * 1024});
 
-    for (std::string& argument : config.context.exec) {
-      if (argument.find('/') != std::string::npos) {
-        argument = resolve(config.base_dir, argument).string();
-      }
+    if (const auto problem = expand_exec_paths(config.context.exec, config.home, "context")) {
+      return fail(*problem);
     }
     if (const auto problem = validate_exec(config.context.exec, config.executables, "context")) {
       return fail(*problem);

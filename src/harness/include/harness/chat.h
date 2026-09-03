@@ -28,6 +28,17 @@ struct ChatMessage {
   std::string tool_call_id;          // tool results
 };
 
+inline void to_json(nlohmann::json& j, const ToolCall& call) {
+  j = {{"id", call.id}, {"name", call.name}, {"arguments", call.arguments}};
+}
+
+inline void to_json(nlohmann::json& j, const ChatMessage& message) {
+  j = {{"role", message.role}, {"content", message.content}};
+  if (!message.reasoning_content.empty()) j["reasoning_content"] = message.reasoning_content;
+  if (!message.tool_calls.empty()) j["tool_calls"] = message.tool_calls;
+  if (!message.tool_call_id.empty()) j["tool_call_id"] = message.tool_call_id;
+}
+
 struct ChatResponse {
   ChatMessage message;
   std::int64_t input_tokens = 0;

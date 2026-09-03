@@ -39,7 +39,11 @@ std::filesystem::path write_variant(const std::string& name, const std::string& 
   return path;
 }
 
-std::string base_config(const std::string& tools, const std::string& extra = "") {
+std::string required_tools() {
+  return R"({"name":"sleep","description":"pause"},{"name":"finish_task_and_quit","description":"done","ends_loop":true})";
+}
+
+std::string config_json(const std::string& tools, const std::string& extra = "") {
   return std::string("{\"models\":[" + std::string(kTestModel) + "],\"agent_role\":\"") +
          "test" +
          "\",\"executables\":{\"python\":\"" + PYTHON_PATH +
@@ -47,9 +51,14 @@ std::string base_config(const std::string& tools, const std::string& extra = "")
          extra + ",\"tools\":[" + tools + "]}";
 }
 
+std::string base_config(const std::string& tools, const std::string& extra = "") {
+  if (tools.empty()) return config_json(tools, extra);
+  return config_json(tools + "," + required_tools(), extra);
+}
+
 std::string script_tool(const std::string& name, const std::string& script) {
   return "{\"name\":\"" + name + "\",\"description\":\"d\",\"exec\":[\"python\",\"" +
-         (fixtures() / script).string() + "\"]}";
+         (test_home() / "tools" / script).string() + "\"]}";
 }
 
 void the_fixture_config_loads() {
@@ -64,7 +73,7 @@ void the_fixture_config_loads() {
     check::expect_eq(config->primary_model()->wire_model_id, std::string("test-model"),
                      "the wire id is what goes on the wire");
   }
-  check::expect_eq(config->tools.size(), std::size_t{8}, "all tools parsed");
+  check::expect_eq(config->tools.size(), std::size_t{9}, "all tools parsed");
   check::expect(!config->role_prompt.empty(), "the role prompt was read, not just located");
   check::expect_eq(config->agent_role, std::string("test"), "named as a role");
 
@@ -76,17 +85,21 @@ void the_fixture_config_loads() {
     check::expect_eq(echo->exec.size(), std::size_t{2}, "alias plus script");
     check::expect_eq(echo->exec.front(), std::string("python"), "argv[0] stays the alias");
     check::expect(std::filesystem::path(echo->exec[1]).is_absolute(),
-                  "path arguments resolve against the config, not the working directory");
+                  "path arguments are absolute after load");
+    check::expect(echo->exec[1].starts_with(config->home.string()),
+                  "${HARNESS_HOME} expands to this run's home");
     check::expect(!config->resolve_program("python").empty(), "and the alias resolves");
   }
 
-  const ToolSpec* terminator = config->find_tool("work_complete");
+  const ToolSpec* terminator = config->find_tool("finish_task_and_quit");
   check::expect(terminator != nullptr, "the terminating tool parsed");
   if (terminator != nullptr) {
     check::expect(terminator->ends_loop, "it ends the run");
     check::expect(terminator->has_nothing_to_run(), "and executes nothing");
   }
+  check::expect(config->find_tool("sleep") != nullptr, "sleep is declared");
   check::expect(config->has_terminating_tool(), "the run has a way to end");
+  check::expect(config->logging, "logging is on unless the config turns it off");
   check::expect(config->find_tool("nope") == nullptr, "an unknown name is not invented");
 }
 
@@ -115,7 +128,7 @@ void a_broken_config_never_starts() {
           "a script that does not exist is caught before the first token is spent");
   rejects("both",
           base_config("{\"name\":\"a\",\"description\":\"d\",\"script\":\"" +
-                      (fixtures() / "echo_tool.py").string() +
+                      (test_home() / "tools" / "echo_tool.py").string() +
                       "\",\"exec\":[\"/bin/true\"]}"),
           "script and exec together is ambiguous");
   rejects("bad_exec",
@@ -165,7 +178,7 @@ void a_broken_interpreter_never_starts() {
       std::string("{\"models\":[" + std::string(kTestModel) + "],\"agent_role\":\"") +
           "test" +
           "\",\"max_turns\":5,\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},\"tools\":[" +
-          "{\"name\":\"done\",\"description\":\"d\",\"ends_loop\":true}]}"));
+          required_tools() + "]}"));
   check::expect(signals_only.has_value(), "python is only required when a tool needs it");
 }
 
@@ -198,6 +211,8 @@ void the_shipped_example_spec_is_valid() {
   check::expect(config->budget.usd > 2.0, "usd budget parsed");
   check::expect(config->find_tool("postgres_query")->strict, "strict survives");
   check::expect(config->find_tool("fetch_document") != nullptr, "every tool is callable");
+  check::expect(config->find_tool("sleep") != nullptr, "sleep is required");
+  check::expect(config->find_tool("finish_task_and_quit") != nullptr, "finish_task_and_quit is required");
 }
 
 // A typo in a field name is the failure this catches: silently ignoring it means
@@ -234,6 +249,30 @@ void unknown_fields_are_rejected() {
           base_config(script_tool("a", "echo_tool.py"), ",\"cwd\":\"/tmp\""),
           "a config still declaring cwd is rejected, not quietly ignored");
 
+  rejects("sleep_with_exec",
+          config_json("{\"name\":\"sleep\",\"description\":\"d\",\"exec\":[\"python\",\"-c\",\"pass\"]},"
+                      "{\"name\":\"finish_task_and_quit\",\"description\":\"d\",\"ends_loop\":true}"),
+          "sleep cannot have exec");
+  rejects("sleep_ends_loop",
+          config_json("{\"name\":\"sleep\",\"description\":\"d\",\"ends_loop\":true},"
+                      "{\"name\":\"finish_task_and_quit\",\"description\":\"d\",\"ends_loop\":true}"),
+          "sleep cannot set ends_loop");
+  rejects("finish_task_and_quit_without_flag",
+          config_json("{\"name\":\"sleep\",\"description\":\"d\"},"
+                      "{\"name\":\"finish_task_and_quit\",\"description\":\"d\"}"),
+          "finish_task_and_quit must set ends_loop");
+  rejects("finish_task_and_quit_with_exec",
+          config_json("{\"name\":\"sleep\",\"description\":\"d\"},"
+                      "{\"name\":\"finish_task_and_quit\",\"description\":\"d\",\"ends_loop\":true,"
+                      "\"exec\":[\"python\",\"-c\",\"pass\"]}"),
+          "finish_task_and_quit cannot have exec");
+  rejects("missing_sleep",
+          config_json("{\"name\":\"finish_task_and_quit\",\"description\":\"d\",\"ends_loop\":true}"),
+          "sleep is required");
+  rejects("missing_finish_task_and_quit",
+          config_json("{\"name\":\"sleep\",\"description\":\"d\"}"),
+          "finish_task_and_quit is required");
+
   // Runs go under the home; there is no field for redirecting them.
   rejects("transcript_path_is_gone",
           base_config(script_tool("a", "echo_tool.py"), ",\"transcript_path\":\"x.jsonl\""),
@@ -244,6 +283,25 @@ void unknown_fields_are_rejected() {
   rejects("hooks_are_gone",
           base_config(script_tool("a", "echo_tool.py"), ",\"hooks\":{\"pre_tool_use\":[]}"),
           "a config still declaring hooks is rejected, not quietly ignored");
+}
+
+void logging_defaults_on_and_can_be_turned_off() {
+  const auto omitted = load_config_in_home(write_variant(
+      "logging_omitted", base_config(script_tool("a", "echo_tool.py"))));
+  check::expect(omitted.has_value() && omitted->logging,
+                "omitting logging keeps the audit trail");
+
+  const auto on = load_config_in_home(write_variant(
+      "logging_true", base_config(script_tool("a", "echo_tool.py"), ",\"logging\":true")));
+  check::expect(on.has_value() && on->logging, "logging true is accepted");
+
+  const auto off = load_config_in_home(write_variant(
+      "logging_false", base_config(script_tool("a", "echo_tool.py"), ",\"logging\":false")));
+  check::expect(off.has_value() && !off->logging, "logging false turns writing off");
+
+  const auto bad = load_config_in_home(write_variant(
+      "logging_string", base_config(script_tool("a", "echo_tool.py"), ",\"logging\":\"off\"")));
+  check::expect(!bad.has_value(), "a non-boolean logging value is rejected");
 }
 
 void schema_and_allowlist_rules_hold() {
@@ -274,8 +332,8 @@ void an_unset_turn_cap_requires_a_terminating_tool() {
   const auto with_terminator = load_config_in_home(write_variant(
       "no_cap_ok",
       "{\"models\":[" + std::string(kTestModel) + "],\"agent_role\":\"" + prompt +
-          "\",\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},\"tools\":["
-          "{\"name\":\"done\",\"description\":\"d\",\"ends_loop\":true}]}"));
+          "\",\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},\"tools\":[" +
+          required_tools() + "]}"));
   check::expect(with_terminator.has_value(), "no turn cap is fine when a tool can end the run");
   if (with_terminator) {
     check::expect_eq(with_terminator->budget.max_turns, 0, "zero means unlimited");
@@ -348,7 +406,8 @@ void executables_resolve_by_name_only() {
       std::string("{\"models\":[" + std::string(kTestModel) + "],\"agent_role\":\"") + prompt +
           "\",\"executables\":{\"anything\":\"/bin/false\"},\"max_turns\":5,"
           "\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},"
-          "\"tools\":[{\"name\":\"a\",\"description\":\"d\",\"exec\":[\"anything\"]}]}"));
+          "\"tools\":[{\"name\":\"a\",\"description\":\"d\",\"exec\":[\"anything\"]}," +
+          required_tools() + "]}"));
   check::expect(no_check.has_value(), "an executable with no check is not run at load");
 
   // The old surface is gone, and unknown-field rejection makes that loud.
@@ -365,19 +424,53 @@ void executables_resolve_by_name_only() {
 
 // A path argument that does not exist is a typo, and turn one is a worse place
 // to discover it.
-void path_arguments_must_exist() {
-  const auto config = load_config_in_home(write_variant(
+// Paths are absolute after load. ${HARNESS_HOME} is the sugar for files in the
+// home; a relative path is a configuration mistake, not something we guess.
+void paths_are_absolute_or_harness_home() {
+  const auto rejects = [](const std::string& name, const std::string& body,
+                          const std::string& because) {
+    const auto config = load_config_in_home(write_variant(name, body));
+    check::expect(!config.has_value(), because);
+  };
+
+  rejects("relative_dot",
+          base_config("{\"name\":\"a\",\"description\":\"d\","
+                      "\"exec\":[\"python\",\"./echo_tool.py\"]}"),
+          "a relative path is rejected");
+  rejects("relative_bare",
+          base_config("{\"name\":\"a\",\"description\":\"d\","
+                      "\"exec\":[\"python\",\"tools/foo.py\"]}"),
+          "a path relative to the config is rejected");
+  rejects("unknown_interpolation",
+          base_config("{\"name\":\"a\",\"description\":\"d\","
+                      "\"exec\":[\"python\",\"${NOT_A_HOME}/x\"]}"),
+          "only ${HARNESS_HOME} interpolates");
+
+  const auto missing = load_config_in_home(write_variant(
       "missing_script",
       base_config("{\"name\":\"a\",\"description\":\"d\","
-                  "\"exec\":[\"python\",\"./does_not_exist.py\"]}")));
-  check::expect(!config.has_value(), "a path-looking argument is checked for existence");
+                  "\"exec\":[\"python\",\"${HARNESS_HOME}/tools/does_not_exist.py\"]}")));
+  check::expect(!missing.has_value(), "an absolute path that does not exist is still rejected");
 
-  // A flag has no slash, so it is passed through rather than treated as a path.
   const auto with_flag = load_config_in_home(write_variant(
       "flag_arg",
       base_config("{\"name\":\"a\",\"description\":\"d\","
                   "\"exec\":[\"python\",\"-c\",\"pass\"]}")));
   check::expect(with_flag.has_value(), "arguments without a slash are left alone");
+
+  const auto from_home = load_config_in_home(write_variant(
+      "home_token",
+      base_config("{\"name\":\"a\",\"description\":\"d\","
+                  "\"exec\":[\"python\",\"${HARNESS_HOME}/tools/echo_tool.py\"]}")));
+  check::expect(from_home.has_value(), "${HARNESS_HOME} names a file in the home");
+  if (from_home) {
+    const ToolSpec* tool = from_home->find_tool("a");
+    check::expect(tool != nullptr && tool->exec.size() == 2, "the tool parsed");
+    if (tool != nullptr && tool->exec.size() == 2) {
+      check::expect_eq(tool->exec[1], (from_home->home / "tools" / "echo_tool.py").string(),
+                       "the token expands to the canonical home");
+    }
+  }
 }
 
 // Values come from the config when it declares them, otherwise from the harness's
@@ -466,8 +559,8 @@ void prompts_are_contained_in_the_library() {
           // A file that genuinely exists one level up, so what rejects this is
           // containment rather than the file simply being missing.
           "\",\"agent_role\":\"../loop_tests\",\"max_turns\":5,"
-          "\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},\"tools\":["
-          "{\"name\":\"done\",\"description\":\"d\",\"ends_loop\":true}]}"));
+          "\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},\"tools\":[" +
+          required_tools() + "]}"));
   check::expect(!escaping.has_value(), "a system_prompt that escapes the library is rejected");
 }
 
@@ -479,6 +572,15 @@ void the_home_is_not_a_config_field() {
       base_config(script_tool("a", "echo_tool.py"), ",\"home\":\"/tmp\"")));
   check::expect(!with_home_field.has_value(),
                 "a config trying to set the home is rejected as an unknown field");
+
+  const auto relative_home = load_config(fixtures() / "config.json",
+                                         std::filesystem::path("harness_home"));
+  check::expect(!relative_home.has_value(),
+                "a relative home is rejected even if it would resolve from cwd");
+  if (!relative_home) {
+    check::expect(relative_home.error().message.find("absolute") != std::string::npos,
+                  "and says the path must be absolute");
+  }
 
   const auto missing_home = load_config(fixtures() / "config.json",
                                         std::filesystem::path("/nonexistent/harness/home"));
@@ -510,11 +612,12 @@ int main() {
   the_fixture_config_loads();
   the_shipped_example_spec_is_valid();
   unknown_fields_are_rejected();
+  logging_defaults_on_and_can_be_turned_off();
   schema_and_allowlist_rules_hold();
   an_unset_turn_cap_requires_a_terminating_tool();
   an_inert_tool_is_rejected();
   executables_resolve_by_name_only();
-  path_arguments_must_exist();
+  paths_are_absolute_or_harness_home();
   the_environment_resolves_from_config_then_process();
   environment_declarations_are_checked();
   prompts_are_contained_in_the_library();
