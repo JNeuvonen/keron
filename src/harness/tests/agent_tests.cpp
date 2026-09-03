@@ -4,6 +4,8 @@
 
 #include <httplib.h>
 
+#include <algorithm>
+
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
@@ -704,6 +706,42 @@ void the_dollar_budget_stops_the_run() {
                 "and the reason names the amount");
 }
 
+// A request carrying a tool_call with no matching result is rejected outright by
+// the provider -- not the missing part, the whole conversation. So no request may
+// go out while a sibling tool is still running.
+void every_request_answers_all_of_its_tool_calls() {
+  // An echo that returns at once beside a sleep that does not: a request sent
+  // between them would be malformed.
+  ScriptedModel model({tool_reply("[" + echo_call("c1", 1) + "," + sleep_call("s1", 0.4) + "]"),
+                       finish_task_and_quit_reply()});
+  Config config = load_into_temp_home();
+  model.point(config);
+
+  Agent agent(config, config.agent_role, "do both");
+  run_until_stop(agent);
+  check::expect_eq(agent.stop_reason(), std::string("ends_loop"), "the run completes");
+
+  // Replay the transcript the way a provider reads it.
+  std::vector<std::string> awaiting;
+  int answered = 0;
+  for (const ChatMessage& message : agent.transcript()) {
+    if (message.role == "assistant") {
+      check::expect(awaiting.empty(), "no assistant turn follows an unanswered tool call");
+      for (const ToolCall& call : message.tool_calls) awaiting.push_back(call.id);
+      continue;
+    }
+    if (message.role != "tool") continue;
+    const auto found = std::find(awaiting.begin(), awaiting.end(), message.tool_call_id);
+    check::expect(found != awaiting.end(), "a result answers a call that was made");
+    if (found != awaiting.end()) {
+      awaiting.erase(found);
+      ++answered;
+    }
+  }
+  check::expect_eq(awaiting.size(), std::size_t{0}, "and nothing is left unanswered");
+  check::expect_eq(answered, 3, "both group members and the finish call were answered");
+}
+
 int main() {
   ::setenv("HARNESS_TEST_ALLOWED", "visible", 1);
   ::setenv("HARNESS_TEST_KEY", "not-a-real-key", 1);
@@ -720,6 +758,7 @@ int main() {
   sleep_waits_the_requested_duration();
   sleep_rejects_a_bad_seconds();
   a_large_tool_result_is_truncated_on_the_next_request();
+  every_request_answers_all_of_its_tool_calls();
   exit_codes_separate_finished_unfinished_and_failed();
   the_dollar_budget_stops_the_run();
   the_context_provider_reaches_the_system_prompt();

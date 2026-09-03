@@ -292,6 +292,11 @@ void Agent::step_agent() {
     return;
   }
 
+  // Every tool call in a group must be answered before the next request. Sending
+  // one while a sibling is still running leaves an unanswered tool_call_id, and
+  // the provider rejects the whole conversation rather than the missing part.
+  if (!in_flight_tools_.empty()) return;
+
   if (halt_if_over_budget()) return;
 
   const nlohmann::json tools = tool_schemas(config_.tools);
