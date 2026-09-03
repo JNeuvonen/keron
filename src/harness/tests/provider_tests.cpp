@@ -3,6 +3,7 @@
 #include <httplib.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdlib>
 #include <filesystem>
 #include <thread>
@@ -179,6 +180,7 @@ void the_chain_falls_through_to_the_next_endpoint() {
   live.context_tokens = 1000;
 
   config.models = {dead, live};
+  config.retry.attempts = 1;  // this case is about the chain, not about retrying
   const Provider provider{config};
   const auto response = provider.chat({ChatMessage{"user", "ping", {}, {}, {}}},
                                       nlohmann::json::array());
@@ -207,6 +209,7 @@ void every_endpoint_failing_reports_the_last_one() {
   dead.api_key_env = "HARNESS_TEST_KEY";
   dead.context_tokens = 1000;
   config.models = {dead};
+  config.retry.attempts = 1;
 
   const auto response = Provider{config}.chat({ChatMessage{"user", "x", {}, {}, {}}},
                                               nlohmann::json::array());
@@ -218,6 +221,156 @@ void every_endpoint_failing_reports_the_last_one() {
 }
 
 }  // namespace
+
+// The table, directly. A 401 is a wrong key and a 400 is a malformed request:
+// another pass fails identically, only slower.
+void only_transient_failures_are_retried() {
+  check::expect(is_retryable(0), "a request that never completed");
+  check::expect(is_retryable(429), "rate limited");
+  check::expect(is_retryable(500) && is_retryable(503), "server errors");
+  check::expect(is_retryable(408) && is_retryable(409), "timeout and conflict");
+
+  check::expect(!is_retryable(400), "a malformed request is ours to fix");
+  check::expect(!is_retryable(401), "a wrong key will still be wrong");
+  check::expect(!is_retryable(404), "so will a wrong model id");
+  check::expect(!is_retryable(200), "and success is not a failure");
+}
+
+void the_delay_grows_stays_bounded_and_is_jittered() {
+  Retry retry;
+  retry.base_delay_ms = 100;
+  retry.max_delay_ms = 1000;
+
+  // Jitter means asserting on the envelope, not on a value.
+  for (int attempt = 1; attempt <= 6; ++attempt) {
+    for (int i = 0; i < 20; ++i) {
+      const int delay = retry_delay_ms(attempt, 0, retry);
+      check::expect(delay >= 0 && delay <= retry.max_delay_ms, "always inside the cap");
+    }
+  }
+
+  int early_max = 0, late_max = 0;
+  for (int i = 0; i < 200; ++i) {
+    early_max = std::max(early_max, retry_delay_ms(1, 0, retry));
+    late_max = std::max(late_max, retry_delay_ms(5, 0, retry));
+  }
+  check::expect(late_max > early_max, "later passes wait longer");
+
+  // Two callers must not come back at the same instant, or they collide again.
+  bool differed = false;
+  for (int i = 0; i < 50 && !differed; ++i) {
+    differed = retry_delay_ms(4, 0, retry) != retry_delay_ms(4, 0, retry);
+  }
+  check::expect(differed, "and not in lockstep with each other");
+
+  // A server that told us when to come back beats us guessing.
+  check::expect_eq(retry_delay_ms(1, 2, retry), 1000, "Retry-After wins, clamped to the cap");
+}
+
+// Serves a canned sequence of statuses, so the loop is exercised rather than
+// described.
+struct FlakyEndpoint {
+  httplib::Server server;
+  std::vector<int> statuses;
+  std::atomic<int> seen{0};
+  int port = 0;
+  std::thread thread;
+
+  explicit FlakyEndpoint(std::vector<int> plan) : statuses(std::move(plan)) {
+    server.Post("/v1/chat/completions", [this](const httplib::Request&, httplib::Response& res) {
+      const int i = seen.fetch_add(1);
+      const int status = i < static_cast<int>(statuses.size()) ? statuses[i] : 200;
+      if (status == 200) {
+        res.set_content(R"({"choices":[{"message":{"role":"assistant","content":"ok"}}]})",
+                        "application/json");
+        return;
+      }
+      res.status = status;
+      res.set_content("busy", "text/plain");
+    });
+    port = server.bind_to_any_port("127.0.0.1");
+    thread = std::thread([this] { server.listen_after_bind(); });
+  }
+  ~FlakyEndpoint() {
+    server.stop();
+    thread.join();
+  }
+};
+
+Config retry_config(int port, int attempts) {
+  Config config = load();
+  ModelEndpoint endpoint;
+  endpoint.id = "flaky";
+  endpoint.base_url = "http://127.0.0.1:" + std::to_string(port) + "/v1";
+  endpoint.wire_model_id = "m";
+  endpoint.api_key_env = "HARNESS_TEST_KEY";
+  endpoint.context_tokens = 10000;
+  config.models = {endpoint};
+  config.retry.attempts = attempts;
+  config.retry.base_delay_ms = 1;
+  config.retry.max_delay_ms = 2;
+  return config;
+}
+
+void a_rate_limit_is_survived() {
+  FlakyEndpoint endpoint({429, 429, 200});
+  const Config config = retry_config(endpoint.port, 5);
+
+  const auto response = Provider{config}.chat({ChatMessage{"user", "hi", {}, {}, {}}},
+                                              nlohmann::json::array());
+  check::expect(response.has_value(), "two rate limits did not end the run");
+  if (response) {
+    check::expect_eq(response->attempts, 3, "it took three passes");
+    check::expect_eq(response->message.content, std::string("ok"), "and got the answer");
+  }
+  check::expect_eq(endpoint.seen.load(), 3, "the endpoint saw exactly three requests");
+}
+
+void a_wrong_key_is_not_retried() {
+  FlakyEndpoint endpoint({401, 401, 200});
+  const Config config = retry_config(endpoint.port, 5);
+
+  const auto response = Provider{config}.chat({ChatMessage{"user", "hi", {}, {}, {}}},
+                                              nlohmann::json::array());
+  check::expect(!response.has_value(), "a wrong key fails");
+  if (!response) {
+    check::expect_eq(response.error().status, 401, "as a 401");
+    check::expect_eq(response.error().attempts, 1, "after exactly one attempt");
+  }
+  check::expect_eq(endpoint.seen.load(), 1, "the endpoint was asked once, not five times");
+}
+
+void attempts_are_bounded() {
+  FlakyEndpoint endpoint({503, 503, 503, 503, 503, 503, 503});
+  const Config config = retry_config(endpoint.port, 3);
+
+  const auto response = Provider{config}.chat({ChatMessage{"user", "hi", {}, {}, {}}},
+                                              nlohmann::json::array());
+  check::expect(!response.has_value(), "a permanently sick endpoint still fails");
+  check::expect_eq(endpoint.seen.load(), 3, "after exactly the configured number of passes");
+  if (!response) check::expect_eq(response.error().attempts, 3, "reported as three");
+}
+
+// The list is a preference order, so a busy favourite should reach the sibling
+// now rather than sleep first.
+void a_busy_endpoint_falls_through_before_it_waits() {
+  FlakyEndpoint busy({429, 429, 429});
+  FlakyEndpoint healthy({200});
+
+  Config config = retry_config(busy.port, 3);
+  ModelEndpoint second = config.models.front();
+  second.id = "healthy";
+  second.base_url = "http://127.0.0.1:" + std::to_string(healthy.port) + "/v1";
+  config.models.push_back(second);
+
+  const auto response = Provider{config}.chat({ChatMessage{"user", "hi", {}, {}, {}}},
+                                              nlohmann::json::array());
+  check::expect(response.has_value(), "the sibling answered");
+  if (response) {
+    check::expect_eq(response->model_id, std::string("healthy"), "naming which one");
+    check::expect_eq(response->attempts, 1, "on the first pass, without sleeping");
+  }
+}
 
 int main() {
   ::setenv("HARNESS_TEST_ALLOWED", "visible", 1);
@@ -232,5 +385,11 @@ int main() {
   a_malformed_response_is_an_error_not_a_crash();
   the_chain_falls_through_to_the_next_endpoint();
   every_endpoint_failing_reports_the_last_one();
+  only_transient_failures_are_retried();
+  the_delay_grows_stays_bounded_and_is_jittered();
+  a_rate_limit_is_survived();
+  a_wrong_key_is_not_retried();
+  attempts_are_bounded();
+  a_busy_endpoint_falls_through_before_it_waits();
   return check::report("provider");
 }

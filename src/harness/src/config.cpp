@@ -411,7 +411,7 @@ std::expected<Config, ConfigError> load_config(const std::filesystem::path& path
 
   static const std::set<std::string> kTopLevel{
       "models", "agent_role",
-      "context", "compaction", "executables", "env", "budget", "max_turns",
+      "context", "compaction", "retry", "executables", "env", "budget", "max_turns",
       "tools", "logging"};
   if (const auto problem = unknown_key(document, kTopLevel, "config")) return fail(*problem);
 
@@ -602,6 +602,28 @@ std::expected<Config, ConfigError> load_config(const std::filesystem::path& path
     }
     if (config.compaction.protect_leading_messages < 0) {
       return fail("compaction.protect_leading_messages cannot be negative");
+    }
+  }
+
+  if (document.contains("retry")) {
+    const auto& entry = document["retry"];
+    if (!entry.is_object()) return fail("retry must be an object");
+    static const std::set<std::string> kKeys{"attempts", "base_delay_ms", "max_delay_ms",
+                                             "max_total_delay_ms"};
+    if (const auto problem = unknown_key(entry, kKeys, "retry")) return fail(*problem);
+
+    config.retry.attempts = entry.value("attempts", 3);
+    config.retry.base_delay_ms = entry.value("base_delay_ms", 500);
+    config.retry.max_delay_ms = entry.value("max_delay_ms", 30000);
+    config.retry.max_total_delay_ms = entry.value("max_total_delay_ms", 120000);
+
+    if (config.retry.attempts < 1) return fail("retry.attempts must be at least 1");
+    if (config.retry.base_delay_ms < 0) return fail("retry.base_delay_ms cannot be negative");
+    if (config.retry.max_delay_ms < config.retry.base_delay_ms) {
+      return fail("retry.max_delay_ms cannot be below base_delay_ms");
+    }
+    if (config.retry.max_total_delay_ms < 0) {
+      return fail("retry.max_total_delay_ms cannot be negative");
     }
   }
 

@@ -132,5 +132,8 @@
       },
       "ends_loop": true
     }
-  ]
+  ],
+  "retry": {
+    "attempts": 1
+  }
 }

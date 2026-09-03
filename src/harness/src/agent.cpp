@@ -251,7 +251,14 @@ void Agent::step_agent() {
 
   ++turns_;
   const auto response = provider_.chat(transcript_, tools);
+  if (response && response->attempts > 1) {
+    log_.retried(turns_, response->attempts, response->model_id, 0);
+  }
   if (!response) {
+    if (response.error().attempts > 1) {
+      log_.retried(turns_, response.error().attempts, response.error().model_id,
+                   response.error().status);
+    }
     if (!log_.turn_error(turns_, response.error().message, response.error().model_id,
                          response.error().status)) {
       halted_.store(true);

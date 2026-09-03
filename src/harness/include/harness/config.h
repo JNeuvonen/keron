@@ -47,6 +47,15 @@ struct ModelEndpoint {
 // When the request the harness is about to send reaches threshold of the
 // model's context_tokens, old tool results are truncated oldest-first. The
 // count is ours — count_tokens of the payload — not the provider's usage.
+// Endpoints fail transiently all the time. Without this a single 429 ends a run
+// mid-way through, having already spent the tokens that got it there.
+struct Retry {
+  int attempts = 3;                 // passes over the model chain, not per endpoint
+  int base_delay_ms = 500;          // doubled each pass, then jittered
+  int max_delay_ms = 30000;
+  int max_total_delay_ms = 120000;  // budgets are only checked between turns
+};
+
 struct Compaction {
   // Fraction of the model's context_tokens at which compaction starts.
   double threshold = 0.75;
@@ -180,6 +189,7 @@ struct Config {
 
   ContextProvider context;
   Compaction compaction;
+  Retry retry;
 
   // Every program any tool may run. All of them are validated at load, whether
   // referenced or not: a stale entry pointing at a missing binary is a config

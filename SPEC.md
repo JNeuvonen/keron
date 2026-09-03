@@ -204,6 +204,33 @@ The token count is the harness's: it tokenizes the request it is about to send
 `context_tokens` is interpreted in those units. The provider's `usage` is recorded
 on the transcript and is not consulted.
 
+### `retry`
+
+```json
+"retry": { "attempts": 3, "base_delay_ms": 500, "max_delay_ms": 30000 }
+```
+
+Endpoints fail transiently all the time; without this a single 429 ends a run
+that has already spent the tokens which got it there.
+
+**A pass covers the whole model chain, not one endpoint.** `models` is a
+preference order, so a rate-limited favourite should reach the cheaper sibling
+immediately rather than sleep first — that is what a fallback is for. Only when
+*every* endpoint failed transiently is there something to wait for.
+
+Retried: a request that never completed, 408, 409, 429, and 5xx. Not retried: 400
+(our request is malformed), 401 and 403 (the key is wrong), 404 (the model id is
+wrong). Another pass over those fails identically, only slower.
+
+Backoff is exponential and **jittered**, so a chain of endpoints and concurrent
+agents do not come back at the same instant and collide on the same limit again.
+A `Retry-After` header wins over our guess. `max_total_delay_ms` bounds the whole
+call, because run budgets are only checked between turns and cannot see a call
+that is asleep.
+
+A turn costing more than one pass is written to the run log, so a run that took
+three minutes is explicable afterwards.
+
 ### `models`
 
 Endpoints speaking the **OpenAI chat-completions** wire format, tried in order.

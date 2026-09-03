@@ -128,6 +128,16 @@ bool RunLog::turn(int n, const ChatResponse& response) {
   return append(record);
 }
 
+bool RunLog::retried(int n, int attempts, std::string_view model_id, int status) {
+  nlohmann::json record;
+  record["type"] = "retry";
+  record["n"] = n;
+  record["attempts"] = attempts;
+  record["model_id"] = model_id;
+  record["status"] = status;
+  return append(record);
+}
+
 bool RunLog::turn_error(int n, std::string_view error, std::string_view model_id, int status) {
   nlohmann::json record;
   record["type"] = "turn";
