@@ -126,7 +126,9 @@ std::expected<ModelEndpoint, std::string> parse_model(const nlohmann::json& entr
   if (!entry.is_object()) return std::unexpected(std::string("each model must be an object"));
 
   static const std::set<std::string> kKeys{"id",      "base_url", "wire_model_id", "api_key_env",
-                                           "headers", "params",   "context_tokens"};
+                                           "headers", "params",   "context_tokens",
+                                           "input_price_per_mtok",
+                                           "output_price_per_mtok"};
   if (const auto problem = unknown_key(entry, kKeys, "model")) return std::unexpected(*problem);
 
   ModelEndpoint model;
@@ -140,6 +142,9 @@ std::expected<ModelEndpoint, std::string> parse_model(const nlohmann::json& entr
     }
     model.params = entry.value("params", nlohmann::json::object());
     model.context_tokens = entry.value("context_tokens", std::int64_t{0});
+    model.input_price_per_mtok = entry.value("input_price_per_mtok", 0.0);
+    model.output_price_per_mtok = entry.value("output_price_per_mtok", 0.0);
+    model.priced = entry.contains("input_price_per_mtok") || entry.contains("output_price_per_mtok");
   } catch (const nlohmann::json::exception& error) {
     return std::unexpected(std::string("model '") + model.id + "': " + error.what());
   }
@@ -161,6 +166,9 @@ std::optional<std::string> validate_model(const ModelEndpoint& model, const Conf
   // Without it there is nothing to measure compaction against, and a run would
   // simply fail when it outgrew the window.
   if (model.context_tokens <= 0) return where + " needs a positive context_tokens";
+  if (model.input_price_per_mtok < 0.0 || model.output_price_per_mtok < 0.0) {
+    return where + " prices cannot be negative";
+  }
 
   if (model.api_key_env.empty()) return where + " needs an api_key_env";
   if (!is_valid_environment_name(model.api_key_env)) {
@@ -644,6 +652,16 @@ std::expected<Config, ConfigError> load_config(const std::filesystem::path& path
       if (!config.environment_value(name)) {
         return fail("context declares env '" + name +
                     "' but it is set neither in the config's env nor in this process");
+      }
+    }
+  }
+
+  if (config.budget.usd > 0.0) {
+    for (const ModelEndpoint& model : config.models) {
+      if (!model.priced) {
+        return fail("budget.usd is set but model '" + model.id +
+                    "' declares no price; a dollar ceiling cannot be enforced against an "
+                    "endpoint whose cost is unknown (declare 0 if it is free)");
       }
     }
   }

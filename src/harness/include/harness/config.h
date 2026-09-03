@@ -42,6 +42,22 @@ struct ModelEndpoint {
   // because it varies by an order of magnitude between them, and compaction
   // measures the request against it before sending.
   std::int64_t context_tokens = 0;
+
+  // Dollars per million tokens. Required only when budget.usd is set: a dollar
+  // ceiling cannot be enforced against an endpoint whose price was never
+  // declared, and guessing one would be worse than refusing.
+  double input_price_per_mtok = 0.0;
+  double output_price_per_mtok = 0.0;
+
+  // Absent is not the same as zero: a self-hosted endpoint is genuinely free,
+  // while an unpriced one would silently contribute nothing to the ceiling.
+  bool priced = false;
+
+  double cost_usd(std::int64_t input_tokens, std::int64_t output_tokens) const {
+    return (static_cast<double>(input_tokens) * input_price_per_mtok +
+            static_cast<double>(output_tokens) * output_price_per_mtok) /
+           1000000.0;
+  }
 };
 
 // When the request the harness is about to send reaches threshold of the

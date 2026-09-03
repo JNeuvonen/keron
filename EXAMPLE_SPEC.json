@@ -11,14 +11,18 @@
       "params": {
         "reasoning_effort": "high"
       },
-      "context_tokens": 1000000
+      "context_tokens": 1000000,
+      "input_price_per_mtok": 5.0,
+      "output_price_per_mtok": 25.0
     },
     {
       "id": "local",
       "base_url": "http://localhost:8000/v1",
       "wire_model_id": "qwen3-coder",
       "api_key_env": "LOCAL_LLM_KEY",
-      "context_tokens": 200000
+      "context_tokens": 200000,
+      "input_price_per_mtok": 0.0,
+      "output_price_per_mtok": 0.0
     }
   ],
   "agent_role": "bookkeeper",

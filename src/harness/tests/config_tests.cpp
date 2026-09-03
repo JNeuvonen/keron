@@ -1,6 +1,7 @@
 #include <harness/config.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -598,6 +599,61 @@ void the_home_is_not_a_config_field() {
   }
 }
 
+// A dollar ceiling against an endpoint whose price is unknown is not a ceiling.
+void a_dollar_budget_needs_prices() {
+  const auto rejects = [](const std::string& name, const std::string& body,
+                          const std::string& because) {
+    check::expect(!load_config_in_home(write_variant(name, body)).has_value(), because);
+  };
+
+  const std::string unpriced =
+      R"({"id":"m","base_url":"http://x/v1","wire_model_id":"w",)"
+      R"("api_key_env":"HARNESS_TEST_KEY","context_tokens":1000})";
+  const std::string free =
+      R"({"id":"m","base_url":"http://x/v1","wire_model_id":"w",)"
+      R"("api_key_env":"HARNESS_TEST_KEY","context_tokens":1000,)"
+      R"("input_price_per_mtok":0,"output_price_per_mtok":0})";
+
+  rejects("usd_without_price",
+          std::string(R"({"models":[)") + unpriced +
+              R"(],"agent_role":"test","budget":{"tokens":100,"wall_clock_seconds":10,)"
+              R"("usd":1.0,"max_turns":2},"tools":[{"name":"finish_task_and_quit",)"
+              R"("description":"d","ends_loop":true},{"name":"sleep","description":"d"}]})",
+          "an unpriced endpoint under a dollar budget is rejected");
+
+  // Zero is a declaration, not an omission: a self-hosted endpoint is free.
+  const auto priced_free = load_config_in_home(write_variant(
+      "usd_with_free_model",
+      std::string(R"({"models":[)") + free +
+          R"(],"agent_role":"test","budget":{"tokens":100,"wall_clock_seconds":10,)"
+          R"("usd":1.0,"max_turns":2},"tools":[{"name":"finish_task_and_quit",)"
+          R"("description":"d","ends_loop":true},{"name":"sleep","description":"d"}]})"));
+  check::expect(priced_free.has_value(), "an endpoint declared free is accepted");
+  if (priced_free) {
+    check::expect(priced_free->models.front().priced, "and is recorded as priced");
+    check::expect_eq(priced_free->models.front().cost_usd(1000000, 1000000), 0.0,
+                     "costing nothing");
+  }
+
+  // No dollar budget, no requirement.
+  const auto unpriced_ok = load_config_in_home(write_variant(
+      "no_usd_budget",
+      std::string(R"({"models":[)") + unpriced +
+          R"(],"agent_role":"test","budget":{"tokens":100,"wall_clock_seconds":10,)"
+          R"("max_turns":2},"tools":[{"name":"finish_task_and_quit",)"
+          R"("description":"d","ends_loop":true},{"name":"sleep","description":"d"}]})"));
+  check::expect(unpriced_ok.has_value(), "without a dollar budget, prices are optional");
+}
+
+void a_price_converts_tokens_to_dollars() {
+  ModelEndpoint model;
+  model.input_price_per_mtok = 5.0;
+  model.output_price_per_mtok = 25.0;
+  check::expect(std::abs(model.cost_usd(1000000, 0) - 5.0) < 1e-9, "a million in costs five");
+  check::expect(std::abs(model.cost_usd(0, 1000000) - 25.0) < 1e-9, "a million out costs 25");
+  check::expect(std::abs(model.cost_usd(200000, 8000) - (1.0 + 0.2)) < 1e-9, "and a real turn");
+}
+
 }  // namespace
 
 int main() {
@@ -624,5 +680,7 @@ int main() {
   the_home_is_not_a_config_field();
   a_broken_config_never_starts();
   a_broken_interpreter_never_starts();
+  a_dollar_budget_needs_prices();
+  a_price_converts_tokens_to_dollars();
   return check::report("config");
 }

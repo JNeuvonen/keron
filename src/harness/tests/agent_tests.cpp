@@ -657,6 +657,53 @@ void a_failing_ending_tool_does_not_end_the_run() {
   check::expect_eq(attempts, 2, "the model was handed the error and could try again");
 }
 
+// A scheduler has to tell "come back later" from "someone needs to look at
+// this", and those are different actions on a leased tenant.
+void exit_codes_separate_finished_unfinished_and_failed() {
+  check::expect_eq(exit_code_for("ends_loop"), static_cast<int>(kFinished),
+                   "the agent called its terminating tool");
+
+  check::expect_eq(exit_code_for("max_turns"), static_cast<int>(kUnfinished), "a limit");
+  check::expect_eq(exit_code_for("wall_clock"), static_cast<int>(kUnfinished), "another limit");
+  check::expect_eq(exit_code_for("context_exhausted"), static_cast<int>(kUnfinished), "and another");
+  check::expect_eq(exit_code_for("usd_budget: spent $2.5 of $2.0"),
+                   static_cast<int>(kUnfinished), "the dollar ceiling, with its detail");
+
+  // It answered but never said it was done, which is unfinished work.
+  check::expect_eq(exit_code_for("no_tool_calls"), static_cast<int>(kUnfinished),
+                   "stopping without signalling completion is not completion");
+
+  check::expect_eq(exit_code_for("provider_error: 401 from 'x' after 1 attempt(s): bad key"),
+                   static_cast<int>(kFailed), "a failure needs attention");
+  check::expect_eq(exit_code_for("context_unavailable: no such file"),
+                   static_cast<int>(kFailed), "so does an unreadable context");
+  check::expect_eq(exit_code_for("log_failed"), static_cast<int>(kFailed), "and a broken log");
+}
+
+// The ceiling has to bind on what was actually spent, not on turns as a proxy.
+void the_dollar_budget_stops_the_run() {
+  ScriptedModel model({tool_reply("[" + echo_call("c1", 1) + "]"),
+                       tool_reply("[" + echo_call("c2", 2) + "]"),
+                       tool_reply("[" + echo_call("c3", 3) + "]"),
+                       text_reply("still going")});
+  Config config = load_into_temp_home();
+  model.point(config);
+  config.models.front().input_price_per_mtok = 1000000.0;  // a dollar per input token
+  config.models.front().priced = true;
+  config.budget.usd = 2.0;
+  config.budget.max_turns = 50;
+
+  Agent agent(config, config.agent_role, "spend");
+  run_until_stop(agent);
+
+  check::expect(agent.stop_reason().starts_with("usd_budget"),
+                "the dollar ceiling stopped it: " + agent.stop_reason());
+  check::expect(agent.spent_usd() >= 2.0, "having actually spent the money");
+  check::expect(agent.turns() < 50, "well before the turn cap would have");
+  check::expect(agent.stop_reason().find("$") != std::string::npos,
+                "and the reason names the amount");
+}
+
 int main() {
   ::setenv("HARNESS_TEST_ALLOWED", "visible", 1);
   ::setenv("HARNESS_TEST_KEY", "not-a-real-key", 1);
@@ -673,6 +720,8 @@ int main() {
   sleep_waits_the_requested_duration();
   sleep_rejects_a_bad_seconds();
   a_large_tool_result_is_truncated_on_the_next_request();
+  exit_codes_separate_finished_unfinished_and_failed();
+  the_dollar_budget_stops_the_run();
   the_context_provider_reaches_the_system_prompt();
   a_failing_context_provider_stops_the_run();
   a_failing_ending_tool_does_not_end_the_run();

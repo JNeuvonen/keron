@@ -46,7 +46,7 @@ class RunLog {
                  std::int64_t tokens_after, std::string_view model_id,
                  std::string_view summary);
   bool summarize_failed(std::string_view error, std::string_view model_id);
-  bool turn(int n, const ChatResponse& response);
+  bool turn(int n, const ChatResponse& response, double cost_usd, double spent_usd);
 
   // A run that took three minutes because of backoff is otherwise inexplicable.
   bool retried(int n, int attempts, std::string_view model_id, int status);

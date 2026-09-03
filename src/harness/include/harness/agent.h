@@ -16,6 +16,18 @@
 
 namespace Harness {
 
+// What a caller learns without parsing a string. A scheduler has to tell "come
+// back later" from "someone needs to look at this", and those are different
+// actions on a leased tenant.
+enum ExitCode : int {
+  kFinished = 0,     // the agent called its terminating tool
+  kUsage = 2,        // the config or the invocation is wrong
+  kUnfinished = 1,   // a limit stopped it; the work is resumable
+  kFailed = 3,       // something broke; it will not resolve on its own
+};
+
+int exit_code_for(std::string_view stop_reason);
+
 class Agent {
  public:
   // `task` becomes the first user message. The harness treats it as opaque text;
@@ -35,6 +47,7 @@ class Agent {
 
   const std::vector<ChatMessage>& transcript() const { return transcript_; }
   int turns() const { return turns_; }
+  double spent_usd() const { return spent_usd_; }
   const std::filesystem::path& run_dir() const { return log_.run_dir(); }
   std::size_t in_flight_count() const { return in_flight_tools_.size(); }
 
@@ -84,6 +97,7 @@ class Agent {
   // Consecutive provider failures, and when the next attempt is due. A failed
   // step ends rather than blocking, and the tick loop brings the agent back with
   // the same transcript to try again.
+  double spent_usd_ = 0.0;
   int retry_attempt_ = 0;
   std::atomic<std::int64_t> retry_at_ms_{0};
   std::chrono::steady_clock::time_point started_ = std::chrono::steady_clock::now();

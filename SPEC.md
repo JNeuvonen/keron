@@ -50,6 +50,23 @@ it does not need a machine-specific prefix. A relative path is rejected.
 `parsed` means it is validated and available on `Config` but nothing consumes it
 yet.
 
+## Exit codes
+
+A scheduler has to tell "come back later" from "someone needs to look at this",
+and those are different actions on a leased tenant.
+
+| | |
+|---|---|
+| `0` | Finished — the agent called its terminating tool. |
+| `1` | Unfinished — a limit stopped it: turns, wall clock, dollars, context. The work is resumable. |
+| `2` | Usage — the config or the invocation is wrong. |
+| `3` | Failed — a provider error, an unreadable context, a broken log. It will not resolve on its own. |
+
+Stopping without calling the terminating tool counts as **unfinished**, not
+finished: the model answered but never said it was done.
+
+The stop reason and the spend go to stderr; the run log has the detail.
+
 ## The harness home
 
 Everything the harness owns on disk lives in one directory:

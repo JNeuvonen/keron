@@ -71,6 +71,18 @@ std::int64_t Agent::steady_now_ms() {
       .count();
 }
 
+int exit_code_for(std::string_view stop_reason) {
+  if (stop_reason == "ends_loop") return kFinished;
+  // The model stopped talking without calling its terminating tool, so it did not
+  // say it was done — that is unfinished work, not a completed task.
+  if (stop_reason == "no_tool_calls") return kUnfinished;
+  if (stop_reason == "max_turns" || stop_reason == "wall_clock" ||
+      stop_reason == "context_exhausted" || stop_reason.starts_with("usd_budget")) {
+    return kUnfinished;
+  }
+  return kFailed;
+}
+
 void Agent::halt(std::string_view reason) {
   stop_reason_ = std::string(reason);
   halted_.store(true);
@@ -80,6 +92,14 @@ void Agent::halt(std::string_view reason) {
 bool Agent::halt_if_over_budget() {
   if (config_.budget.max_turns > 0 && turns_ >= config_.budget.max_turns) {
     halt("max_turns");
+    return true;
+  }
+  if (config_.budget.usd > 0.0 && spent_usd_ >= config_.budget.usd) {
+    std::ostringstream spent;
+    spent.setf(std::ios::fixed);
+    spent.precision(4);
+    spent << spent_usd_;
+    halt("usd_budget: spent $" + spent.str() + " of $" + std::to_string(config_.budget.usd));
     return true;
   }
   const auto elapsed =
@@ -300,7 +320,16 @@ void Agent::step_agent() {
   retry_attempt_ = 0;
   ++turns_;
 
-  if (!log_.turn(turns_, *response)) {
+  double cost = 0.0;
+  for (const ModelEndpoint& model : config_.models) {
+    if (model.id == response->model_id) {
+      cost = model.cost_usd(response->input_tokens, response->output_tokens);
+      break;
+    }
+  }
+  spent_usd_ += cost;
+
+  if (!log_.turn(turns_, *response, cost, spent_usd_)) {
     halted_.store(true);
     if (stop_reason_.empty()) stop_reason_ = "log_failed";
     return;

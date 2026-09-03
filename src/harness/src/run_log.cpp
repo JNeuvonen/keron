@@ -116,7 +116,7 @@ bool RunLog::summarize_failed(std::string_view error, std::string_view model_id)
   return append(record);
 }
 
-bool RunLog::turn(int n, const ChatResponse& response) {
+bool RunLog::turn(int n, const ChatResponse& response, double cost_usd, double spent_usd) {
   nlohmann::json record;
   record["type"] = "turn";
   record["n"] = n;
@@ -124,6 +124,8 @@ bool RunLog::turn(int n, const ChatResponse& response) {
   record["input_tokens"] = response.input_tokens;
   record["output_tokens"] = response.output_tokens;
   record["finish_reason"] = response.finish_reason;
+  record["cost_usd"] = cost_usd;
+  record["spent_usd"] = spent_usd;
   record["raw"] = response.raw;
   return append(record);
 }
