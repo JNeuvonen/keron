@@ -1,0 +1,102 @@
+{
+  "models": [
+    {
+      "id": "together",
+      "base_url": "https://api.together.xyz/v1",
+      "wire_model_id": "deepseek-ai/DeepSeek-V4-Flash-0731",
+      "api_key_env": "TOGETHER_API_KEY",
+      "context_tokens": 131072
+    }
+  ],
+  "agent_role": "bookkeeper",
+  "context": {
+    "exec": [
+      "python",
+      "examples/context/chart_of_accounts.py"
+    ]
+  },
+  "compaction": {
+    "threshold": 0.75,
+    "tool_output_max_chars": 2000,
+    "protect_recent_messages": 8
+  },
+  "executables": {
+    "python": {
+      "path": "/usr/bin/python3",
+      "check": [
+        "-c",
+        "pass"
+      ]
+    }
+  },
+  "budget": {
+    "tokens": 20000,
+    "wall_clock_seconds": 120,
+    "max_turns": 3
+  },
+  "tools": [
+    {
+      "name": "postgres_query",
+      "description": "Read-only SQL against the client's books.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "sql": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "sql"
+        ],
+        "additionalProperties": false
+      },
+      "strict": true,
+      "env": [
+        "TENANT_DSN"
+      ],
+      "max_output_bytes": 1000000,
+      "exec": [
+        "python",
+        "examples/tools/postgres_query.py"
+      ]
+    },
+    {
+      "name": "fetch_document",
+      "description": "Fetch one source document by key.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "additionalProperties": false
+      },
+      "strict": true,
+      "exec": [
+        "python",
+        "examples/tools/fetch_document.py"
+      ]
+    },
+    {
+      "name": "work_complete",
+      "description": "Signal that the work is finished. Takes a short summary.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "summary": {
+            "type": "string"
+          }
+        }
+      },
+      "ends_loop": true
+    }
+  ],
+  "env": {
+    "CLIENT_ID": "2345678-0",
+    "PERIOD": "2026-09"
+  }
+}

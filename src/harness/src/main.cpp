@@ -46,14 +46,6 @@ int main(int argc, char** argv) {
   Harness::AgenticLoop loop(*config);
   loop.run_agent(task);
 
-  const Harness::Agent& agent = loop.root();
-  if (!agent.last_error().empty()) {
-    std::cerr << "harness: " << agent.last_error() << '\n';
-    std::cerr << "(" << agent.turns() << " turns)\n";
-    return 1;
-  }
-
-  std::cout << agent.final_message() << '\n';
-  std::cerr << "(" << agent.turns() << " turns)\n";
+  std::cerr << "(" << loop.root().turns() << " turns)\n";
   return 0;
 }

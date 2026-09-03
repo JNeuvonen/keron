@@ -15,7 +15,7 @@ void AgenticLoop::run_agent(const std::string& task) {
   // A tick: step whatever is not already working, and wait. step() returns
   // immediately, so this thread stays free for the subagent tree that will hang
   // off the root.
-  while (!root_agent_->is_done()) {
+  while (!root_agent_->is_stop_hit()) {
     root_agent_->step(agent_work_pool_);
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
   }
