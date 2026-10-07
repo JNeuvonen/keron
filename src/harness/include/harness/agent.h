@@ -34,6 +34,11 @@ class Agent {
   // whether it is a task, a question or a standing instruction is the consumer's
   // framing, not ours.
   Agent(const Config& config, const std::string& role, const std::string& task);
+
+  // A subagent: the same, but its run directory is chosen by the parent, so one
+  // run stays one audit trail instead of scattering across runs/.
+  Agent(const Config& config, const std::string& role, const std::string& task,
+        std::filesystem::path run_dir);
   ~Agent();
 
   Agent(const Agent&) = delete;
@@ -47,7 +52,13 @@ class Agent {
 
   const std::vector<ChatMessage>& transcript() const { return transcript_; }
   int turns() const { return turns_; }
+  // Includes every subagent that has finished; their spend is ours.
   double spent_usd() const { return spent_usd_; }
+
+  // What the tool that ended the run returned: its stdout, or for a signal tool
+  // the arguments it was called with. Empty unless the stop reason is ends_loop.
+  // It is what a parent receives as the answer to the call that started us.
+  const std::string& result() const { return result_; }
   const std::filesystem::path& run_dir() const { return log_.run_dir(); }
   std::size_t in_flight_count() const { return in_flight_tools_.size(); }
 
@@ -57,6 +68,7 @@ class Agent {
     std::string name;
     bool ends_loop = false;
     std::optional<SubprocessHandle> child;
+    Agent* subagent = nullptr;  // owned by subagents_
     std::optional<std::chrono::steady_clock::time_point> sleep_until;
     double sleep_seconds = 0;
     std::string content;
@@ -74,6 +86,7 @@ class Agent {
   bool summarize_span(const nlohmann::json& tools, std::size_t cut);
   void collect_finished_tools();
   void dispatch_tools(const std::vector<ToolCall>& calls);
+  void start_subagent(InFlightTool& tool, const ToolSpec& spec, const ToolCall& call);
   void push_message(ChatMessage message);
   void halt(std::string_view reason);
   static std::int64_t steady_now_ms();
@@ -91,6 +104,7 @@ class Agent {
   std::atomic<bool> step_in_progress_{false};
   std::atomic<bool> halted_{false};
   std::string stop_reason_;
+  std::string result_;
 
   int turns_ = 0;
 

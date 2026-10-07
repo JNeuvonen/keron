@@ -17,6 +17,9 @@ void AgenticLoop::run_agent(const Config& config, const std::string& task) {
     root_agent_->schedule_step();
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
   }
+  // A subagent's step can still be on the pool when the root halts; it must not
+  // outlive the tree it belongs to.
+  agent_step_pool_.wait_idle();
   wait_log_writes();
 }
 

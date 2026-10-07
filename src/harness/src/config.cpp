@@ -237,7 +237,7 @@ std::expected<ToolSpec, std::string> parse_tool(const nlohmann::json& entry,
 
   static const std::set<std::string> kToolKeys{
       "name", "description", "input_schema", "strict", "ends_loop",
-      "exec", "env", "max_output_bytes"};
+      "exec", "env", "max_output_bytes", "agent"};
   if (const auto problem = unknown_key(entry, kToolKeys, "tool")) return std::unexpected(*problem);
 
   ToolSpec tool;
@@ -255,6 +255,7 @@ std::expected<ToolSpec, std::string> parse_tool(const nlohmann::json& entry,
     if (entry.contains("exec")) tool.exec = entry["exec"].get<std::vector<std::string>>();
     if (entry.contains("env")) tool.env = entry["env"].get<std::vector<std::string>>();
     tool.max_output_bytes = entry.value("max_output_bytes", std::size_t{1024 * 1024});
+    tool.agent = entry.value("agent", "");
   } catch (const nlohmann::json::exception& error) {
     return std::unexpected(std::string("tool '") + tool.name + "': " + error.what());
   }
@@ -263,6 +264,11 @@ std::expected<ToolSpec, std::string> parse_tool(const nlohmann::json& entry,
   // name or a flag and is passed through untouched. One rule, no extension sniffing.
   if (const auto problem = expand_exec_paths(tool.exec, home, "tool '" + tool.name + "'")) {
     return std::unexpected(*problem);
+  }
+  if (!tool.agent.empty()) {
+    auto expanded = expand_path(tool.agent, home);
+    if (!expanded) return std::unexpected("tool '" + tool.name + "' agent " + expanded.error());
+    tool.agent = std::move(*expanded);
   }
   return tool;
 }
@@ -322,6 +328,17 @@ std::optional<std::string> validate_tool(const ToolSpec& tool,
     }
   }
 
+  if (!tool.agent.empty()) {
+    // A call is answered by exactly one thing: a subprocess or a child agent.
+    if (!tool.exec.empty()) return where + " cannot have both exec and agent";
+    if (tool.name == "sleep" || tool.name == "finish_task_and_quit") {
+      return where + " is a harness primitive and cannot start an agent";
+    }
+    // Starting a child that ends the parent would throw the child's answer away.
+    if (tool.ends_loop) return where + " starts an agent, so it cannot set ends_loop";
+    if (!tool.env.empty()) return where + " starts an agent; the agent's own spec names its env";
+  }
+
   if (tool.name == "sleep") {
     if (!tool.exec.empty()) return where + " cannot have exec; the harness implements it";
     if (tool.ends_loop) return where + " cannot set ends_loop";
@@ -338,6 +355,30 @@ std::optional<std::string> validate_tool(const ToolSpec& tool,
 
   if (tool.exec.empty()) return std::nullopt;
   return validate_exec(tool.exec, executables, where);
+}
+
+std::expected<Config, ConfigError> load_config_within(
+    const std::filesystem::path& path, const std::filesystem::path& home,
+    std::vector<std::filesystem::path>& loading);
+
+// A child spec is validated as fully as the root, before the root spends anything:
+// a subagent that cannot start is the same failure as a tool that cannot, found
+// later and after paying for the turns that led to it.
+std::optional<std::string> load_agent(ToolSpec& tool, const std::filesystem::path& home,
+                                      std::vector<std::filesystem::path>& loading) {
+  const std::string where = "tool '" + tool.name + "' agent";
+  std::error_code code;
+  const std::filesystem::path spec = std::filesystem::canonical(tool.agent, code);
+  if (code) return where + " spec does not exist: " + tool.agent;
+  if (std::find(loading.begin(), loading.end(), spec) != loading.end()) {
+    return where + " " + spec.string() + " is already being loaded; agents cannot start "
+                   "themselves, directly or through another agent";
+  }
+  auto child = load_config_within(spec, home, loading);
+  if (!child) return where + " " + spec.string() + ": " + child.error().message;
+  tool.agent = spec.string();
+  tool.agent_config = std::make_shared<Config>(std::move(*child));
+  return std::nullopt;
 }
 
 }  // namespace
@@ -406,6 +447,26 @@ bool Config::has_terminating_tool() const {
 
 std::expected<Config, ConfigError> load_config(const std::filesystem::path& path,
                                                const std::filesystem::path& home) {
+  std::vector<std::filesystem::path> loading;
+  return load_config_within(path, home, loading);
+}
+
+namespace {
+
+// `loading` is the chain of specs from the root to this one, so a cycle is caught
+// by path rather than by running out of stack.
+std::expected<Config, ConfigError> load_config_within(
+    const std::filesystem::path& path, const std::filesystem::path& home,
+    std::vector<std::filesystem::path>& loading) {
+  std::error_code canonical_code;
+  const std::filesystem::path self = std::filesystem::canonical(path, canonical_code);
+  if (!canonical_code) loading.push_back(self);
+  struct PopOnReturn {
+    std::vector<std::filesystem::path>& chain;
+    bool pushed;
+    ~PopOnReturn() { if (pushed) chain.pop_back(); }
+  } pop{loading, !canonical_code};
+
   std::ifstream stream(path);
   if (!stream) return fail("cannot open config: " + path.string());
 
@@ -551,6 +612,9 @@ std::expected<Config, ConfigError> load_config(const std::filesystem::path& path
       }
     }
     if (!seen.insert(tool->name).second) return fail("duplicate tool name: " + tool->name);
+    if (!tool->agent.empty()) {
+      if (const auto problem = load_agent(*tool, home, loading)) return fail(*problem);
+    }
     config.tools.push_back(std::move(*tool));
   }
   for (const std::string& name : harness_primitives()) {
@@ -677,5 +741,7 @@ std::expected<Config, ConfigError> load_config(const std::filesystem::path& path
 
   return config;
 }
+
+}  // namespace
 
 }  // namespace Harness

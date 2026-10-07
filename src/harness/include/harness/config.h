@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <map>
+#include <memory>
 #include <optional>
 #include <cstdint>
 #include <expected>
@@ -143,6 +144,8 @@ struct Executable {
 // while a `submit_filing` could run and then end. A tool with nothing to execute
 // and no `ends_loop` would do nothing at all, so it is rejected — except `sleep`,
 // which the harness implements as a timer.
+struct Config;
+
 struct ToolSpec {
   std::string name;
   std::string description;
@@ -168,7 +171,15 @@ struct ToolSpec {
   // Calling this tool stops the run. The consumer decides what it means.
   bool ends_loop = false;
 
-  bool has_nothing_to_run() const { return exec.empty(); }
+  // A subagent: the spec of the agent a call to this tool starts, instead of a
+  // subprocess. The call's arguments are the child's task, and what the child
+  // passes to the tool that ends it is this call's result. Its own spec, so its
+  // own model, tools and credentials — a child never inherits what its parent
+  // may do.
+  std::string agent;
+  std::shared_ptr<Config> agent_config;  // loaded and validated with the parent
+
+  bool has_nothing_to_run() const { return exec.empty() && agent.empty(); }
 };
 
 struct Budget {
@@ -278,8 +289,13 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_ONLY_SERIALIZE(Compaction, threshold, tool_ou
                                                   protect_leading_messages);
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_ONLY_SERIALIZE(ContextProvider, exec, env, max_output_bytes);
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_ONLY_SERIALIZE(Executable, path, check);
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_ONLY_SERIALIZE(ToolSpec, name, description, input_schema, exec,
-                                                  env, max_output_bytes, strict, ends_loop);
+inline void to_json(nlohmann::json& j, const ToolSpec& tool) {
+  j = {{"name", tool.name},           {"description", tool.description},
+       {"input_schema", tool.input_schema}, {"exec", tool.exec},
+       {"env", tool.env},             {"max_output_bytes", tool.max_output_bytes},
+       {"strict", tool.strict},       {"ends_loop", tool.ends_loop}};
+  if (!tool.agent.empty()) j["agent"] = tool.agent;
+}
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_ONLY_SERIALIZE(Budget, tokens, wall_clock_seconds, max_turns,
                                                   usd);
 

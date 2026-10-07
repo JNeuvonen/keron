@@ -369,6 +369,7 @@ the child's environment rather than fail.
 | `exec` | string[] | unless `ends_loop` | argv. See **Executables** below. |
 | `env` | string[] | no | Names pulled from the harness's own environment, for this tool only. The config's `env` arrives regardless. |
 | `max_output_bytes` | int | no | Default 1 MiB. |
+| `agent` | string | no | Path to another spec. A call starts that agent instead of a subprocess. See **Subagents**. |
 
 **`ends_loop` is independent of having something to run.** A bare `finish_task_and_quit`
 ends the run without executing anything; a `submit_filing` could run and then end.
@@ -385,6 +386,39 @@ harness implements them. `sleep` has no `exec` and must not set `ends_loop`.
 **When `max_turns` is omitted the model decides when to stop**, so at least one
 tool it is allowed to call must set `ends_loop`. A required `finish_task_and_quit` always
 satisfies that.
+
+### Subagents
+
+```json
+{ "name": "read_document", "description": "Hand one document to a reader agent.",
+  "input_schema": { "type": "object", "properties": { "document_id": { "type": "string" } } },
+  "agent": "${HARNESS_HOME}/agents/document_reader.json" }
+```
+
+A subagent is a tool call. The model starts one the way it runs anything else,
+and the call is answered when the child stops.
+
+**The child is its own spec** — its own role, model, tools, credentials and
+budget. It inherits nothing from the parent: a reader that could post entries
+because its caller could is how a misread reaches the books.
+
+- **The call's arguments are the child's task**, as JSON. The child's role prompt
+  says how to read them.
+- **Its answer is what it passed to the tool that ended it** — the arguments of a
+  signal tool, or the stdout of one that runs. The consumer's schema on that tool
+  is the shape the parent gets back.
+- **A child that stops any other way fails the call**, with its stop reason, so the
+  parent's model can react rather than wait.
+- **Its spend is the parent's.** Added on completion, so a parent's dollar ceiling
+  covers everything it started. The child's own budget bounds it in between.
+- **Its transcript is under the parent's run**, at
+  `subagents/{tool}-{tool_call_id}/transcript.jsonl`.
+- Several calls in one reply run as concurrent children.
+
+Every child spec is loaded and validated with the root, recursively, before the
+first token. A spec that starts itself, directly or through another, is rejected.
+An agent tool cannot also have `exec`, `env` (the child's spec names its own) or
+`ends_loop` (ending the parent would discard the child's answer).
 
 ### Tool protocol
 
@@ -427,5 +461,5 @@ tool script — cheaper, unable to drift from the tool it guards, and needing no
 second subprocess protocol with its own timeout, ordering and failure semantics.
 
 Also absent: MCP (subprocess tools cover the same ground), skills, filesystem
-settings discovery, sessions and resume. Subagents and streaming are deferred
-rather than rejected.
+settings discovery, sessions and resume. Streaming is deferred rather than
+rejected.

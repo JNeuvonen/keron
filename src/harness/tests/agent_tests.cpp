@@ -742,6 +742,106 @@ void every_request_answers_all_of_its_tool_calls() {
   check::expect_eq(answered, 3, "both group members and the finish call were answered");
 }
 
+// A parent whose one extra tool starts a child agent, both on the scripted model.
+// The child's spec carries only the primitives: what it may do is its own file.
+Config load_parent_with_helper(const ScriptedModel& model) {
+  const auto directory = std::filesystem::temp_directory_path() / "genericharness_agent_tests";
+  std::filesystem::create_directories(directory);
+  const std::string endpoint =
+      R"({"id":"test","base_url":"http://localhost:1/v1","wire_model_id":"m",)"
+      R"("api_key_env":"HARNESS_TEST_KEY","context_tokens":100000})";
+  const std::string primitives =
+      R"({"name":"sleep","description":"pause"},)"
+      R"({"name":"finish_task_and_quit","description":"answer","ends_loop":true})";
+  const auto child = directory / "helper_spec.json";
+  std::ofstream(child) << R"({"models":[)" << endpoint
+                       << R"(],"agent_role":"test","max_turns":5,)"
+                       << R"("budget":{"tokens":1000,"wall_clock_seconds":10},"tools":[)"
+                       << primitives << "]}";
+  const auto parent = directory / "parent_spec.json";
+  std::ofstream(parent) << R"({"models":[)" << endpoint
+                        << R"(],"agent_role":"test","max_turns":5,)"
+                        << R"("budget":{"tokens":1000,"wall_clock_seconds":10},"tools":[)"
+                        << R"({"name":"ask_helper","description":"ask","agent":")"
+                        << child.string() << R"("},)" << primitives << "]}";
+
+  auto loaded = load_config(parent, fixtures() / "harness_home");
+  if (!loaded) {
+    check::expect(false, "parent spec: " + loaded.error().message);
+    return Config{};
+  }
+  static int n = 0;
+  loaded->home = directory / ("helper-" + std::to_string(++n));
+  std::filesystem::create_directories(loaded->home);
+  model.point(*loaded);
+  for (ToolSpec& tool : loaded->tools) {
+    if (tool.agent_config) model.point(*tool.agent_config);
+  }
+  return *loaded;
+}
+
+void a_subagent_answers_with_its_ending_call() {
+  ScriptedModel model({
+      tool_reply(R"([{"id":"h1","type":"function","function":{"name":"ask_helper",)"
+                 R"("arguments":"{\"question\":\"six times seven\"}"}}])"),
+      tool_reply(R"([{"id":"a1","type":"function","function":{"name":"finish_task_and_quit",)"
+                 R"("arguments":"{\"answer\":42}"}}])"),
+      finish_task_and_quit_reply(),
+  });
+  Config config = load_parent_with_helper(model);
+  if (config.tools.empty()) return;
+
+  Agent agent(config, config.agent_role, "use the helper");
+  run_until_stop(agent);
+
+  check::expect_eq(agent.stop_reason(), std::string("ends_loop"), "the parent finishes");
+  bool answered = false;
+  for (const ChatMessage& message : agent.transcript()) {
+    if (message.role == "tool" && message.tool_call_id == "h1") {
+      answered = true;
+      check::expect(message.content.find("\"answer\":42") != std::string::npos,
+                    "the child's ending arguments are the parent's result: " + message.content);
+    }
+  }
+  check::expect(answered, "the call that started the child is answered");
+
+  const auto child_dir = agent.run_dir() / "subagents" / "ask_helper-h1";
+  const auto records = read_jsonl(child_dir / "transcript.jsonl");
+  bool saw_task = false;
+  for (const auto& record : records) {
+    if (record.value("role", "") == "user" &&
+        record.value("content", "").find("six times seven") != std::string::npos) {
+      saw_task = true;
+    }
+  }
+  check::expect(saw_task, "the child's transcript sits under the parent's run, task and all");
+}
+
+void a_subagent_that_does_not_answer_fails_the_call() {
+  ScriptedModel model({
+      tool_reply(R"([{"id":"h1","type":"function","function":{"name":"ask_helper",)"
+                 R"("arguments":"{}"}}])"),
+      text_reply("I would rather chat"),
+      finish_task_and_quit_reply(),
+  });
+  Config config = load_parent_with_helper(model);
+  if (config.tools.empty()) return;
+
+  Agent agent(config, config.agent_role, "use the helper");
+  run_until_stop(agent);
+
+  check::expect_eq(agent.stop_reason(), std::string("ends_loop"),
+                   "the parent is told, and carries on");
+  bool reported = false;
+  for (const ChatMessage& message : agent.transcript()) {
+    if (message.role == "tool" && message.tool_call_id == "h1") {
+      reported = message.content.find("stopped without answering: no_tool_calls") !=
+                 std::string::npos;
+    }
+  }
+  check::expect(reported, "the stop reason reaches the parent");
+}
+
 int main() {
   ::setenv("HARNESS_TEST_ALLOWED", "visible", 1);
   ::setenv("HARNESS_TEST_KEY", "not-a-real-key", 1);
@@ -766,5 +866,7 @@ int main() {
   a_failing_ending_tool_does_not_end_the_run();
   a_transient_failure_ends_the_step_not_the_run();
   repeated_failure_stops_loudly();
+  a_subagent_answers_with_its_ending_call();
+  a_subagent_that_does_not_answer_fails_the_call();
   return check::report("agent");
 }

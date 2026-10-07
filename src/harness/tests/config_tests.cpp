@@ -654,6 +654,71 @@ void a_price_converts_tokens_to_dollars() {
   check::expect(std::abs(model.cost_usd(200000, 8000) - (1.0 + 0.2)) < 1e-9, "and a real turn");
 }
 
+
+// A subagent is another spec, loaded and checked with the parent. Everything it
+// may do comes from its own file, never from the tool that starts it.
+std::string agent_tool(const std::string& name, const std::filesystem::path& spec,
+                       const std::string& extra = "") {
+  return "{\"name\":\"" + name + "\",\"description\":\"d\",\"agent\":\"" + spec.string() + "\"" +
+         extra + "}";
+}
+
+void a_subagent_spec_loads_with_its_parent() {
+  const auto child = write_variant("child_ok", base_config(script_tool("echo", "echo_tool.py")));
+  const auto parent = write_variant("parent_ok", base_config(agent_tool("helper", child)));
+  const auto config = load_config(parent, test_home());
+  check::expect(config.has_value(),
+                "a parent naming a valid child loads: " + (config ? "" : config.error().message));
+  if (!config) return;
+  const ToolSpec* helper = config->find_tool("helper");
+  check::expect(helper != nullptr && helper->agent_config != nullptr, "the child is loaded");
+  if (helper == nullptr || helper->agent_config == nullptr) return;
+  check::expect(helper->agent_config->find_tool("echo") != nullptr, "with its own tools");
+  check::expect(config->find_tool("echo") == nullptr, "which the parent does not get");
+}
+
+void a_broken_subagent_stops_the_parent_loading() {
+  const auto child = write_variant(
+      "child_broken", base_config(script_tool("echo", "echo_tool.py"), ",\"mystery\":1"));
+  const auto parent = write_variant("parent_of_broken", base_config(agent_tool("helper", child)));
+  const auto config = load_config(parent, test_home());
+  check::expect(!config.has_value(), "a child that cannot load fails the parent");
+  if (config) return;
+  check::expect(config.error().message.find("tool 'helper' agent") != std::string::npos &&
+                    config.error().message.find("mystery") != std::string::npos,
+                "naming the tool and the child's own error: " + config.error().message);
+
+  const auto missing = write_variant(
+      "parent_of_missing",
+      base_config(agent_tool("helper", std::filesystem::temp_directory_path() / "nope.json")));
+  check::expect(!load_config(missing, test_home()).has_value(), "a missing spec fails");
+}
+
+void agents_cannot_start_themselves() {
+  const auto directory = std::filesystem::temp_directory_path() / "genericharness_tests";
+  const auto a = directory / "cycle_a.json";
+  const auto b = directory / "cycle_b.json";
+  write_variant("cycle_a", base_config(agent_tool("to_b", b)));
+  write_variant("cycle_b", base_config(agent_tool("to_a", a)));
+  const auto config = load_config(a, test_home());
+  check::expect(!config.has_value(), "a cycle through another agent is rejected");
+  if (config) return;
+  check::expect(config.error().message.find("already being loaded") != std::string::npos,
+                "and says why: " + config.error().message);
+}
+
+void an_agent_tool_does_one_thing() {
+  const auto child = write_variant("child_plain", base_config(script_tool("echo", "echo_tool.py")));
+  const std::string exec = ",\"exec\":[\"python\",\"" + (test_home() / "tools" / "echo_tool.py").string() + "\"]";
+  const auto both = write_variant("agent_and_exec", base_config(agent_tool("helper", child, exec)));
+  check::expect(!load_config(both, test_home()).has_value(), "agent and exec together are rejected");
+
+  const auto ending = write_variant("agent_ends_loop",
+                                    base_config(agent_tool("helper", child, ",\"ends_loop\":true")));
+  check::expect(!load_config(ending, test_home()).has_value(),
+                "an agent tool that ends the parent is rejected");
+}
+
 }  // namespace
 
 int main() {
@@ -682,5 +747,9 @@ int main() {
   a_broken_interpreter_never_starts();
   a_dollar_budget_needs_prices();
   a_price_converts_tokens_to_dollars();
+  a_subagent_spec_loads_with_its_parent();
+  a_broken_subagent_stops_the_parent_loading();
+  agents_cannot_start_themselves();
+  an_agent_tool_does_one_thing();
   return check::report("config");
 }

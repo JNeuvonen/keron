@@ -2,6 +2,7 @@
 #include <harness/agentic_loop.h>
 #include <harness/compaction.h>
 
+#include <cctype>
 #include <fstream>
 #include <sstream>
 #include <harness/prompt.h>
@@ -14,10 +15,14 @@ std::filesystem::path new_run_dir(const Config& config, const std::string& role)
 }
 
 Agent::Agent(const Config& config, const std::string& role, const std::string& task)
+    : Agent(config, role, task, new_run_dir(config, role)) {}
+
+Agent::Agent(const Config& config, const std::string& role, const std::string& task,
+             std::filesystem::path run_dir)
     : config_(config),
       provider_(config),
       role_(role),
-      log_(new_run_dir(config, role), config.logging) {
+      log_(std::move(run_dir), config.logging) {
   if (!log_.ok()) {
     halted_.store(true);
     stop_reason_ = "log_failed";
@@ -116,6 +121,22 @@ void Agent::collect_finished_tools() {
   const auto now = std::chrono::steady_clock::now();
   for (InFlightTool& tool : in_flight_tools_) {
     if (tool.finished) continue;
+    if (tool.subagent) {
+      // Halted is set mid-step; the step is over only once it lets go.
+      const Agent& child = *tool.subagent;
+      if (child.halted() && !child.step_in_progress()) {
+        spent_usd_ += child.spent_usd();
+        if (child.stop_reason() == "ends_loop") {
+          tool.content = child.result();
+        } else {
+          tool.content = "subagent '" + tool.name + "' stopped without answering: " +
+                         child.stop_reason() + " (transcript: " + child.run_dir().string() + ")";
+          tool.failed = true;
+        }
+        tool.finished = true;
+      }
+      continue;
+    }
     if (tool.child) {
       if (!tool.child->still_running(0)) {
         const SubprocessResult result = tool.child->take_result();
@@ -167,7 +188,9 @@ void Agent::dispatch_tools(const std::vector<ToolCall>& calls) {
       tool.finished = true;
     } else {
       tool.ends_loop = spec->ends_loop;
-      if (spec->exec.empty()) {
+      if (spec->agent_config) {
+        start_subagent(tool, *spec, call);
+      } else if (spec->exec.empty()) {
         tool.content = call.arguments.dump();
         tool.finished = true;
       } else {
@@ -176,6 +199,26 @@ void Agent::dispatch_tools(const std::vector<ToolCall>& calls) {
     }
     in_flight_tools_.push_back(std::move(tool));
   }
+}
+
+// A tool call id is the provider's string; only its safe characters reach a path.
+static std::string path_safe(std::string_view text) {
+  std::string safe;
+  for (const char c : text) {
+    safe += (std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '-' || c == '_') ? c : '_';
+  }
+  return safe.empty() ? "call" : safe;
+}
+
+// The arguments become the child's task verbatim. The child's role prompt is what
+// says how to read them; the harness does not frame them.
+void Agent::start_subagent(InFlightTool& tool, const ToolSpec& spec, const ToolCall& call) {
+  const Config& child_config = *spec.agent_config;
+  std::filesystem::path child_dir =
+      run_dir() / "subagents" / (spec.name + "-" + path_safe(call.id));
+  subagents_.push_back(std::make_unique<Agent>(child_config, child_config.agent_role,
+                                               call.arguments.dump(), std::move(child_dir)));
+  tool.subagent = subagents_.back().get();
 }
 
 // Summarization sees the span at full fidelity. Truncating first and summarizing
@@ -283,7 +326,10 @@ void Agent::step_agent() {
     // A failed ending tool does not end the run: the model is handed the error
     // and can try again, exactly as with any other tool failure. Ending here
     // would report success while the work it was supposed to do did not happen.
-    if (tool.ends_loop && !tool.failed) ends = true;
+    if (tool.ends_loop && !tool.failed) {
+      ends = true;
+      result_ = tool.content;
+    }
     in_flight_tools_.erase(in_flight_tools_.begin() + i);
     if (halted()) return;
   }
