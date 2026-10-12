@@ -24,9 +24,12 @@ enum ExitCode : int {
   kUsage = 2,        // the config or the invocation is wrong
   kUnfinished = 1,   // a limit stopped it; the work is resumable
   kFailed = 3,       // something broke; it will not resolve on its own
+  kBusy = 4,         // another run of this agent holds its home; nothing ran
 };
 
 int exit_code_for(std::string_view stop_reason);
+
+std::filesystem::path new_run_dir(const Config& config, const std::string& role);
 
 class Agent {
  public:
@@ -35,8 +38,9 @@ class Agent {
   // framing, not ours.
   Agent(const Config& config, const std::string& role, const std::string& task);
 
-  // A subagent: the same, but its run directory is chosen by the parent, so one
-  // run stays one audit trail instead of scattering across runs/.
+  // The same, with the run directory chosen by the caller: a parent keeps a
+  // subagent's transcript under its own run, and a persistent agent's runs live
+  // in its home.
   Agent(const Config& config, const std::string& role, const std::string& task,
         std::filesystem::path run_dir);
   ~Agent();

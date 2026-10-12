@@ -35,6 +35,7 @@ it does not need a machine-specific prefix. A relative path is rejected.
 |---|---|---|---|---|
 | `models` | object[] | yes | live | Endpoints, tried in order. See below. |
 | `agent_role` | string | yes | live | A role held by the home's prompt library. |
+| `agent_id` | string | no | live | Makes this a persistent agent with a home of its own. See below. |
 | `context` | object | no | parsed | Fetches dynamic context at run start. See below. |
 | `compaction` | object | no | live | When and how to prune. See below. |
 | `executables` | object | when a tool runs something | live | Named programs. See below. |
@@ -61,11 +62,22 @@ and those are different actions on a leased tenant.
 | `1` | Unfinished — a limit stopped it: turns, wall clock, dollars, context. The work is resumable. |
 | `2` | Usage — the config or the invocation is wrong. |
 | `3` | Failed — a provider error, an unreadable context, a broken log. It will not resolve on its own. |
+| `4` | Busy — another run of this `agent_id` holds its home. Nothing ran. |
 
 Stopping without calling the terminating tool counts as **unfinished**, not
 finished: the model answered but never said it was done.
 
-The stop reason and the spend go to stderr; the run log has the detail.
+**stdout carries exactly one line, the outcome, as JSON.** It is what a caller
+parses; stderr is a human-readable summary and is never meant to be parsed.
+
+```json
+{"stop_reason":"ends_loop","exit_code":0,"turns":7,"spent_usd":0.0412,
+ "run_dir":"/…/runs/1791799522920","result":{"handoff":"…"}}
+```
+
+`result` is what the ending tool returned: a signal tool's arguments as JSON, or
+an executing tool's stdout. It is `null` unless the run finished. `run_dir` is
+`null` when nothing was written.
 
 ## The harness home
 
@@ -74,11 +86,16 @@ Everything the harness owns on disk lives in one directory:
 ```
 ~/.harness/
 ├── prompts_library/     every prompt a run or a subagent may name
-└── runs/{role}/{id}/
-    └── transcript.jsonl   append-only: header, then each message and turn
+├── runs/{role}/{id}/
+│   └── transcript.jsonl   append-only: header, then each message and turn
+└── agent_homes/{agent_id}/   one per persistent agent; see `agent_id`
+    ├── journal.jsonl
+    ├── runs/{id}/transcript.jsonl
+    └── …                  whatever the agent keeps
 ```
 
-**Tools run with the home as their working directory.** One home per customer is
+**Tools run with the home as their working directory**, or with the agent's
+home when the config has an `agent_id`. One home per customer is
 the intended shape, so whatever a tool writes relatively lands inside that
 customer's directory rather than wherever the scheduler happened to start the
 harness. There is no config field for it, for the same reason there is none for
@@ -122,6 +139,42 @@ so neither a config nor, later, a subagent definition can read an arbitrary file
 That matters more once subagents exist: each names its own prompt, they all
 resolve against the same root, and the set a run could possibly load is exactly
 the contents of one directory.
+
+### `agent_id`
+
+```json
+"agent_id": "btc-researcher"
+```
+
+A run without one leaves nothing behind but its transcript. With one, the config
+is a **persistent agent**: something woken again and again, which has to know
+what it did last time.
+
+The harness gives it a place, not a memory. What is worth keeping is the
+consumer's knowledge, so the harness provides only what a tool cannot:
+
+- **A home**, `agent_homes/{agent_id}/`, created on the first run. Tools and the
+  context provider start there and receive `HARNESS_AGENT_DIR`. What the agent
+  writes there through its own tools is still there next time.
+- **Its runs**, under the home at `runs/{id}/transcript.jsonl`, so an agent can
+  read what it did before with the same tools it reads anything else.
+- **A journal**, `journal.jsonl`: a `start` line before the run begins and an
+  `end` line on every way it can stop — finished, a limit, a provider error, an
+  unreadable context. The end line is the outcome above. Both are written and
+  synced outside the transcript's writer, so **a `start` with no `end` is a run
+  that was killed**. A tool could not write this: it never learns that the run
+  hit a limit or died.
+- **One run at a time.** The home is locked for the length of the run. A second
+  run of the same `agent_id`, from any process, stops before doing anything with
+  `agent_busy` and exit code `4`.
+- **The environment section says all of this**, so the model knows it has a home
+  even when its role prompt forgot to mention one.
+
+A subagent cannot declare `agent_id`: it lives inside its parent's run.
+
+The id names a directory, so it is 1–64 characters of `[A-Za-z0-9_-]`. It is a
+config field, unlike the home: the config *is* the agent, and two configs naming
+the same id are the same agent.
 
 ### `context`
 

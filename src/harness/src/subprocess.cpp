@@ -346,6 +346,7 @@ SubprocessHandle start_subprocess(const SubprocessRequest& request) {
 std::map<std::string, std::string> child_environment(const Config& config,
                                                      const std::vector<std::string>& extra_names) {
   std::map<std::string, std::string> env = config.env;
+  if (!config.agent_id.empty()) env["HARNESS_AGENT_DIR"] = config.agent_dir().string();
   for (const std::string& name : extra_names) {
     if (const auto value = config.environment_value(name)) env[name] = *value;
   }
@@ -361,7 +362,7 @@ SubprocessRequest tool_request(const Config& config, const ToolSpec& spec,
   if (!request.argv.empty()) request.argv[0] = config.resolve_program(spec.exec[0]);
   request.input = arguments;
   request.env = child_environment(config, spec.env);
-  request.cwd = config.home;
+  request.cwd = config.working_dir();
   request.max_output_bytes = spec.max_output_bytes;
   return request;
 }
@@ -395,7 +396,7 @@ SubprocessResult run_context(const Config& config) {
   if (!request.argv.empty()) request.argv[0] = config.resolve_program(provider.exec[0]);
   request.input = nlohmann::json::object();
   request.env = child_environment(config, provider.env);
-  request.cwd = config.home;
+  request.cwd = config.working_dir();
   request.max_output_bytes = provider.max_output_bytes;
   if (request.argv.empty() || request.argv[0].empty()) {
     SubprocessResult result;

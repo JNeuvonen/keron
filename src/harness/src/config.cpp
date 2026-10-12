@@ -18,7 +18,7 @@ std::unexpected<ConfigError> fail(std::string message) {
   return std::unexpected(ConfigError{std::move(message)});
 }
 
-bool is_safe_tool_name(std::string_view name) {
+bool is_safe_name(std::string_view name) {
   if (name.empty() || name.size() > 64) return false;
   return std::all_of(name.begin(), name.end(), [](unsigned char c) {
     return std::isalnum(c) != 0 || c == '_' || c == '-';
@@ -310,7 +310,7 @@ std::optional<std::string> validate_tool(const ToolSpec& tool,
                                         const std::map<std::string, Executable>& executables) {
   const std::string where = "tool '" + tool.name + "'";
 
-  if (!is_safe_tool_name(tool.name)) {
+  if (!is_safe_name(tool.name)) {
     return "tool name must be 1-64 characters of [A-Za-z0-9_-]: '" + tool.name + "'";
   }
   if (tool.description.empty()) return where + " needs a description";
@@ -376,6 +376,10 @@ std::optional<std::string> load_agent(ToolSpec& tool, const std::filesystem::pat
   }
   auto child = load_config_within(spec, home, loading);
   if (!child) return where + " " + spec.string() + ": " + child.error().message;
+  if (!child->agent_id.empty()) {
+    return where + " " + spec.string() + " declares agent_id; a subagent lives inside its "
+                   "parent's run and has no home of its own";
+  }
   tool.agent = spec.string();
   tool.agent_config = std::make_shared<Config>(std::move(*child));
   return std::nullopt;
@@ -479,7 +483,7 @@ std::expected<Config, ConfigError> load_config_within(
   if (!document.is_object()) return fail("config must be a JSON object");
 
   static const std::set<std::string> kTopLevel{
-      "models", "agent_role",
+      "models", "agent_role", "agent_id",
       "context", "compaction", "retry", "executables", "env", "budget", "max_turns",
       "tools", "logging"};
   if (const auto problem = unknown_key(document, kTopLevel, "config")) return fail(*problem);
@@ -526,6 +530,14 @@ std::expected<Config, ConfigError> load_config_within(
     config.role_prompt = buffer.str();
   }
   if (config.role_prompt.empty()) return fail("role prompt is empty: " + prompt_file.string());
+
+  if (document.contains("agent_id")) {
+    const auto& entry = document["agent_id"];
+    if (!entry.is_string() || !is_safe_name(entry.get<std::string>())) {
+      return fail("agent_id must be 1-64 characters of [A-Za-z0-9_-]: it names a directory");
+    }
+    config.agent_id = entry.get<std::string>();
+  }
 
   if (document.contains("logging")) {
     if (!document["logging"].is_boolean()) return fail("logging must be a boolean");

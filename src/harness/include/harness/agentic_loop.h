@@ -1,6 +1,7 @@
 #pragma once
 
 #include <harness/agent.h>
+#include <harness/agent_home.h>
 #include <harness/config.h>
 #include <harness/thread_pool.h>
 
@@ -18,7 +19,7 @@ class AgenticLoop {
 
   // Steps the root agent until it is done, then returns. The loop never decides
   // whether to run again — the caller reads the outcome and decides that.
-  void run_agent(const Config& config, const std::string& task);
+  RunOutcome run_agent(const Config& config, const std::string& task);
 
   const Agent& root() const { return *root_agent_; }
 

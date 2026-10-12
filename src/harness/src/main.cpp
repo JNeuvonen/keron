@@ -43,11 +43,10 @@ int main(int argc, char** argv) {
     return 2;
   }
 
-  auto& loop = Harness::AgenticLoop::instance();
-  loop.run_agent(*config, task);
-
-  const Harness::Agent& agent = loop.root();
-  std::cerr << agent.stop_reason() << " (" << agent.turns() << " turns, $"
-            << agent.spent_usd() << ")\n";
-  return Harness::exit_code_for(agent.stop_reason());
+  const Harness::RunOutcome outcome = Harness::AgenticLoop::instance().run_agent(*config, task);
+  std::cerr << outcome.stop_reason << " (" << outcome.turns << " turns, $" << outcome.spent_usd
+            << ")\n";
+  // The one line a caller parses; stderr stays a log.
+  std::cout << outcome.to_json().dump() << '\n';
+  return outcome.exit_code;
 }

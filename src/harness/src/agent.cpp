@@ -78,6 +78,7 @@ std::int64_t Agent::steady_now_ms() {
 
 int exit_code_for(std::string_view stop_reason) {
   if (stop_reason == "ends_loop") return kFinished;
+  if (stop_reason == "agent_busy") return kBusy;
   // The model stopped talking without calling its terminating tool, so it did not
   // say it was done — that is unfinished work, not a completed task.
   if (stop_reason == "no_tool_calls") return kUnfinished;

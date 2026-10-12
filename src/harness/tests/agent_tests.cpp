@@ -33,6 +33,7 @@ Config load_into_temp_home() {
   static int n = 0;
   loaded->home = std::filesystem::temp_directory_path() / "genericharness_agent_tests" /
                  std::to_string(++n);
+  std::filesystem::remove_all(loaded->home);
   std::filesystem::create_directories(loaded->home);
   return *loaded;
 }
@@ -842,6 +843,105 @@ void a_subagent_that_does_not_answer_fails_the_call() {
   check::expect(reported, "the stop reason reaches the parent");
 }
 
+std::string tool_content(const std::vector<ChatMessage>& transcript, const std::string& id) {
+  for (const ChatMessage& message : transcript) {
+    if (message.role == "tool" && message.tool_call_id == id) return message.content;
+  }
+  return {};
+}
+
+Config persistent_agent(const ScriptedModel& model, const std::string& id) {
+  Config config = load_into_temp_home();
+  model.point(config);
+  config.agent_id = id;
+  return config;
+}
+
+void a_persistent_agent_works_and_keeps_its_runs_at_home() {
+  ScriptedModel model({
+      tool_reply("[" + call("w1", "where") + "," + call("e1", "env_probe") + "]"),
+      tool_reply(R"([{"id":"done","type":"function","function":{"name":"finish_task_and_quit",)"
+                 R"("arguments":"{\"handoff\":\"look at BTC next\"}"}}])"),
+  });
+  Config config = persistent_agent(model, "keeper");
+
+  const RunOutcome outcome = AgenticLoop::instance().run_agent(config, "first task");
+  check::expect_eq(outcome.stop_reason, std::string("ends_loop"), "the run finishes");
+  check::expect_eq(outcome.exit_code, static_cast<int>(kFinished), "as finished");
+  check::expect_eq(outcome.run_dir.parent_path(), config.agent_dir() / "runs",
+                   "its transcript is kept in the agent's home");
+  check::expect(std::filesystem::exists(outcome.run_dir / "transcript.jsonl"), "and written");
+  check::expect_eq(outcome.to_json()["result"].value("handoff", ""), std::string("look at BTC next"),
+                   "the ending tool's arguments are the result, as JSON");
+
+  const auto& transcript = AgenticLoop::instance().root().transcript();
+  const auto where = nlohmann::json::parse(tool_content(transcript, "w1"), nullptr, false);
+  check::expect(!where.is_discarded() &&
+                    std::filesystem::equivalent(where.value("cwd", "/nonexistent-dir"),
+                                                config.agent_dir()),
+                "tools start in the home: " + tool_content(transcript, "w1"));
+  check::expect(tool_content(transcript, "e1").find("HARNESS_AGENT_DIR") != std::string::npos,
+                "and are told where it is");
+  const std::string& system = transcript.front().content;
+  check::expect(system.find("persistent directory: " + config.agent_dir().string()) !=
+                    std::string::npos,
+                "the model is told it has a home");
+
+  const auto journal = read_jsonl(config.agent_dir() / "journal.jsonl");
+  check::expect_eq(journal.size(), std::size_t{2}, "one start and one end");
+  if (journal.size() != 2) return;
+  check::expect_eq(journal[0].value("type", ""), std::string("start"), "start first");
+  check::expect_eq(journal[0].value("task", ""), std::string("first task"), "with the task");
+  check::expect_eq(journal[1].value("type", ""), std::string("end"), "then the end");
+  check::expect_eq(journal[1].value("stop_reason", ""), std::string("ends_loop"), "with how it stopped");
+  check::expect_eq(journal[1]["result"].value("handoff", ""), std::string("look at BTC next"),
+                   "and what it handed over");
+
+  ScriptedModel again({finish_task_and_quit_reply()});
+  again.point(config);
+  const RunOutcome second = AgenticLoop::instance().run_agent(config, "second task");
+  check::expect(second.run_dir != outcome.run_dir, "a later run gets its own directory");
+  check::expect_eq(read_jsonl(config.agent_dir() / "journal.jsonl").size(), std::size_t{4},
+                   "and appends to the same journal");
+}
+
+void a_second_run_of_the_same_agent_is_refused() {
+  ScriptedModel model({});
+  Config config = persistent_agent(model, "single");
+  auto held = AgentHome::claim(config);
+  check::expect(held.has_value(), "the first claim succeeds");
+
+  const RunOutcome refused = AgenticLoop::instance().run_agent(config, "overlap");
+  check::expect_eq(refused.stop_reason, std::string("agent_busy"), "the second is refused");
+  check::expect_eq(refused.exit_code, static_cast<int>(kBusy), "with its own exit code");
+  check::expect(model.requests.empty(), "without calling the model");
+  check::expect(!std::filesystem::exists(config.agent_dir() / "journal.jsonl"),
+                "and without touching the journal");
+}
+
+// The journal is only useful if it records the runs that went wrong.
+void a_run_that_fails_still_records_its_end() {
+  ScriptedModel model({});
+  Config config = persistent_agent(model, "unlucky");
+  config.context.exec = {config.executables.at("python").path,
+                         (std::filesystem::path(FIXTURE_DIR) / "harness_home" / "tools" /
+                          "fail_tool.py").string()};
+
+  const RunOutcome outcome = AgenticLoop::instance().run_agent(config, "doomed");
+  check::expect(outcome.stop_reason.starts_with("context_unavailable"), "the run fails");
+  check::expect_eq(outcome.exit_code, static_cast<int>(kFailed), "loudly");
+  const auto journal = read_jsonl(config.agent_dir() / "journal.jsonl");
+  check::expect(journal.size() == 2 && journal[1].value("stop_reason", "").starts_with("context_unavailable"),
+                "and the journal says so");
+}
+
+void a_text_result_stays_text() {
+  RunOutcome outcome{"ends_loop", kFinished, 1, 0.0, {}, "plain words"};
+  check::expect_eq(outcome.to_json()["result"].get<std::string>(), std::string("plain words"),
+                   "a non-JSON result is not mangled");
+  check::expect(outcome.to_json()["run_dir"].is_null(), "and a run that wrote nothing has no directory");
+}
+
 int main() {
   ::setenv("HARNESS_TEST_ALLOWED", "visible", 1);
   ::setenv("HARNESS_TEST_KEY", "not-a-real-key", 1);
@@ -868,5 +968,9 @@ int main() {
   repeated_failure_stops_loudly();
   a_subagent_answers_with_its_ending_call();
   a_subagent_that_does_not_answer_fails_the_call();
+  a_persistent_agent_works_and_keeps_its_runs_at_home();
+  a_second_run_of_the_same_agent_is_refused();
+  a_run_that_fails_still_records_its_end();
+  a_text_result_stays_text();
   return check::report("agent");
 }

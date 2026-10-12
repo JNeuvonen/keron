@@ -213,6 +213,12 @@ struct Config {
   std::string agent_role;
   std::string role_prompt;  // the role file's contents, verbatim
 
+  // Which persistent agent this config is. Present means the run owns a home
+  // that outlives it: tools work there, runs and the journal are kept there, and
+  // only one run of the agent may hold it at a time. Absent means a run leaves
+  // nothing behind but its transcript.
+  std::string agent_id;
+
   ContextProvider context;
   Compaction compaction;
   Retry retry;
@@ -250,6 +256,13 @@ struct Config {
 
   std::filesystem::path prompt_library() const { return home / "prompts_library"; }
   std::filesystem::path runs_dir() const { return home / "runs"; }
+
+  std::filesystem::path agent_dir() const {
+    return agent_id.empty() ? std::filesystem::path{} : home / "agent_homes" / agent_id;
+  }
+
+  // Where tools and the context provider start: the agent's home when it has one.
+  std::filesystem::path working_dir() const { return agent_id.empty() ? home : agent_dir(); }
 
   // Absolute path for a prompt inside the library, or empty when the name is
   // missing or escapes it.

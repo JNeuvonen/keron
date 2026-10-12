@@ -15,14 +15,27 @@ std::string PromptSections::joined() const {
   return result;
 }
 
+// Stated by the harness rather than left to a role prompt, so an agent learns it
+// has a home even when its author forgot to say so.
 std::string environment_section(const Config& config) {
   const auto today = std::chrono::floor<std::chrono::days>(std::chrono::system_clock::now());
-  return std::format(
+  std::string section = std::format(
       "<environment>\n"
       "  today: {:%Y-%m-%d}\n"
-      "  working directory: {}\n"
-      "</environment>",
-      today, config.home.string());
+      "  working directory: {}\n",
+      today, config.working_dir().string());
+  if (!config.agent_id.empty()) {
+    const std::string dir = config.agent_dir().string();
+    section += std::format(
+        "  agent id: {}\n"
+        "  persistent directory: {} (your working directory; what you write here is still "
+        "there on your next run)\n"
+        "  previous runs: {}/runs/<started_at_ms>/transcript.jsonl, one per run\n"
+        "  run journal: {}/journal.jsonl (a start and an end line per run: the task, how it "
+        "stopped, what it cost, and what it returned)\n",
+        config.agent_id, dir, dir, dir);
+  }
+  return section + "</environment>";
 }
 
 PromptSections build_prompt(const Config& config, std::string_view context) {

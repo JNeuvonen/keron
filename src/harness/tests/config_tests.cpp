@@ -719,6 +719,40 @@ void an_agent_tool_does_one_thing() {
                 "an agent tool that ends the parent is rejected");
 }
 
+void an_agent_id_names_a_home_inside_the_harness_home() {
+  const auto named = write_variant("agent_id_ok", base_config(script_tool("echo", "echo_tool.py"),
+                                                              ",\"agent_id\":\"researcher-1\""));
+  const auto config = load_config(named, test_home());
+  check::expect(config.has_value(), "a safe agent_id loads: " + (config ? "" : config.error().message));
+  if (!config) return;
+  check::expect_eq(config->agent_dir(), config->home / "agent_homes" / "researcher-1",
+                   "the home is a directory under the harness home");
+  check::expect_eq(config->working_dir(), config->agent_dir(), "and tools start there");
+
+  const auto plain = load_config(write_variant("agent_id_absent", base_config(script_tool("echo", "echo_tool.py"))),
+                                 test_home());
+  check::expect(plain && plain->agent_dir().empty() && plain->working_dir() == plain->home,
+                "without one, nothing changes");
+
+  for (const std::string& bad : {std::string("\"../escape\""), std::string("\"\""),
+                                 std::string("\"a/b\""), std::string("7")}) {
+    const auto rejected = write_variant(
+        "agent_id_bad", base_config(script_tool("echo", "echo_tool.py"), ",\"agent_id\":" + bad));
+    check::expect(!load_config(rejected, test_home()).has_value(), "agent_id " + bad + " is rejected");
+  }
+}
+
+void a_subagent_cannot_have_a_home() {
+  const auto child = write_variant(
+      "child_with_home", base_config(script_tool("echo", "echo_tool.py"), ",\"agent_id\":\"child\""));
+  const auto parent = write_variant("parent_of_homed", base_config(agent_tool("helper", child)));
+  const auto config = load_config(parent, test_home());
+  check::expect(!config.has_value(), "a child declaring agent_id fails the parent");
+  if (config) return;
+  check::expect(config.error().message.find("agent_id") != std::string::npos,
+                "and says why: " + config.error().message);
+}
+
 }  // namespace
 
 int main() {
@@ -751,5 +785,7 @@ int main() {
   a_broken_subagent_stops_the_parent_loading();
   agents_cannot_start_themselves();
   an_agent_tool_does_one_thing();
+  an_agent_id_names_a_home_inside_the_harness_home();
+  a_subagent_cannot_have_a_home();
   return check::report("config");
 }
