@@ -128,6 +128,7 @@ std::expected<ModelEndpoint, std::string> parse_model(const nlohmann::json& entr
   static const std::set<std::string> kKeys{"id",      "base_url", "wire_model_id", "api_key_env",
                                            "headers", "params",   "context_tokens",
                                            "input_price_per_mtok",
+                                           "cached_input_price_per_mtok",
                                            "output_price_per_mtok"};
   if (const auto problem = unknown_key(entry, kKeys, "model")) return std::unexpected(*problem);
 
@@ -144,6 +145,9 @@ std::expected<ModelEndpoint, std::string> parse_model(const nlohmann::json& entr
     model.context_tokens = entry.value("context_tokens", std::int64_t{0});
     model.input_price_per_mtok = entry.value("input_price_per_mtok", 0.0);
     model.output_price_per_mtok = entry.value("output_price_per_mtok", 0.0);
+    if (entry.contains("cached_input_price_per_mtok")) {
+      model.cached_input_price_per_mtok = entry["cached_input_price_per_mtok"].get<double>();
+    }
     model.priced = entry.contains("input_price_per_mtok") || entry.contains("output_price_per_mtok");
   } catch (const nlohmann::json::exception& error) {
     return std::unexpected(std::string("model '") + model.id + "': " + error.what());
@@ -166,7 +170,8 @@ std::optional<std::string> validate_model(const ModelEndpoint& model, const Conf
   // Without it there is nothing to measure compaction against, and a run would
   // simply fail when it outgrew the window.
   if (model.context_tokens <= 0) return where + " needs a positive context_tokens";
-  if (model.input_price_per_mtok < 0.0 || model.output_price_per_mtok < 0.0) {
+  if (model.input_price_per_mtok < 0.0 || model.output_price_per_mtok < 0.0 ||
+      model.cached_input_price_per_mtok.value_or(0.0) < 0.0) {
     return where + " prices cannot be negative";
   }
 

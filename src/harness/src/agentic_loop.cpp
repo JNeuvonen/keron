@@ -19,13 +19,13 @@ RunOutcome AgenticLoop::run_agent(const Config& config, const std::string& task)
     if (!claimed) {
       const std::string reason =
           claimed.error().busy ? "agent_busy" : "agent_home_unavailable: " + claimed.error().message;
-      return RunOutcome{reason, exit_code_for(reason)};
+      return RunOutcome{reason, exit_code_for(reason), 0, 0.0, {}, {}};
     }
     home.emplace(std::move(*claimed));
     run_dir = home->new_run_dir();
     if (!home->record_start(run_dir, config.agent_role, task)) {
       const std::string reason = "journal_failed: cannot write the start of the run";
-      return RunOutcome{reason, exit_code_for(reason)};
+      return RunOutcome{reason, exit_code_for(reason), 0, 0.0, {}, {}};
     }
   }
 

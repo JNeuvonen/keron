@@ -5,6 +5,7 @@
 #include <harness/provider.h>
 #include <harness/run_log.h>
 #include <harness/subprocess.h>
+#include <harness/usage_ledger.h>
 
 #include <atomic>
 #include <chrono>
@@ -43,6 +44,10 @@ class Agent {
   // in its home.
   Agent(const Config& config, const std::string& role, const std::string& task,
         std::filesystem::path run_dir);
+
+  // A subagent records its calls in its root's ledger, under the root's run.
+  Agent(const Config& config, const std::string& role, const std::string& task,
+        std::filesystem::path run_dir, std::shared_ptr<UsageLedger> ledger);
   ~Agent();
 
   Agent(const Agent&) = delete;
@@ -93,12 +98,20 @@ class Agent {
   void start_subagent(InFlightTool& tool, const ToolSpec& spec, const ToolCall& call);
   void push_message(ChatMessage message);
   void halt(std::string_view reason);
+
+  // Prices a provider call, adds it to our spend and puts it in the ledger. A
+  // call the ledger could not record stops the run: spend nobody can see is
+  // spend no budget can hold.
+  double charge(std::string_view purpose, const ChatResponse& response);
+  void record_failed_call(std::string_view purpose, const ProviderError& error);
+  void record_usage(nlohmann::json call);
   static std::int64_t steady_now_ms();
 
   const Config& config_;
   Provider provider_;
   std::string role_;
   RunLog log_;
+  std::shared_ptr<UsageLedger> ledger_;
   std::vector<ChatMessage> transcript_;
   std::vector<std::unique_ptr<Agent>> subagents_;
   std::vector<InFlightTool> in_flight_tools_;

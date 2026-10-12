@@ -122,6 +122,7 @@ bool RunLog::turn(int n, const ChatResponse& response, double cost_usd, double s
   record["n"] = n;
   record["model_id"] = response.model_id;
   record["input_tokens"] = response.input_tokens;
+  record["cached_input_tokens"] = response.cached_input_tokens;
   record["output_tokens"] = response.output_tokens;
   record["finish_reason"] = response.finish_reason;
   record["cost_usd"] = cost_usd;

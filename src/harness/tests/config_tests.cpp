@@ -631,7 +631,7 @@ void a_dollar_budget_needs_prices() {
   check::expect(priced_free.has_value(), "an endpoint declared free is accepted");
   if (priced_free) {
     check::expect(priced_free->models.front().priced, "and is recorded as priced");
-    check::expect_eq(priced_free->models.front().cost_usd(1000000, 1000000), 0.0,
+    check::expect_eq(priced_free->models.front().cost_usd(1000000, 0, 1000000), 0.0,
                      "costing nothing");
   }
 
@@ -649,9 +649,9 @@ void a_price_converts_tokens_to_dollars() {
   ModelEndpoint model;
   model.input_price_per_mtok = 5.0;
   model.output_price_per_mtok = 25.0;
-  check::expect(std::abs(model.cost_usd(1000000, 0) - 5.0) < 1e-9, "a million in costs five");
-  check::expect(std::abs(model.cost_usd(0, 1000000) - 25.0) < 1e-9, "a million out costs 25");
-  check::expect(std::abs(model.cost_usd(200000, 8000) - (1.0 + 0.2)) < 1e-9, "and a real turn");
+  check::expect(std::abs(model.cost_usd(1000000, 0, 0) - 5.0) < 1e-9, "a million in costs five");
+  check::expect(std::abs(model.cost_usd(0, 0, 1000000) - 25.0) < 1e-9, "a million out costs 25");
+  check::expect(std::abs(model.cost_usd(200000, 0, 8000) - (1.0 + 0.2)) < 1e-9, "and a real turn");
 }
 
 

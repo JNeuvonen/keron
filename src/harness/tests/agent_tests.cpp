@@ -1,20 +1,27 @@
 #include <harness/agent.h>
 #include <harness/agentic_loop.h>
 #include <harness/provider.h>
+#include <harness/time.h>
+#include <harness/usage_ledger.h>
 
 #include <httplib.h>
 
 #include <algorithm>
 
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
+
+#include <sys/wait.h>
+#include <unistd.h>
 
 #include "check.h"
 
@@ -52,6 +59,15 @@ std::vector<nlohmann::json> read_jsonl(const std::filesystem::path& path) {
     records.push_back(nlohmann::json::parse(line));
   }
   return records;
+}
+
+std::vector<nlohmann::json> ledger_lines(const std::filesystem::path& home) {
+  std::vector<nlohmann::json> lines;
+  if (!std::filesystem::exists(home / "usage")) return lines;
+  for (const auto& file : std::filesystem::directory_iterator(home / "usage")) {
+    for (auto& line : read_jsonl(file.path())) lines.push_back(std::move(line));
+  }
+  return lines;
 }
 
 std::filesystem::path transcript_path(const Agent& agent) {
@@ -566,6 +582,14 @@ void a_transient_failure_ends_the_step_not_the_run() {
                 "two server errors did not end the run");
   check::expect_eq(agent.turns(), 1, "and only the answered call counted as a turn");
   check::expect_eq(endpoint.seen.load(), 3, "the endpoint was asked three times");
+
+  const auto lines = ledger_lines(config.home);
+  check::expect_eq(lines.size(), std::size_t{3}, "every call is in the ledger, failed ones too");
+  if (lines.size() == 3) {
+    check::expect_eq(lines[0].at("status").get<std::string>(), std::string("error"), "first failed");
+    check::expect_eq(lines[0].at("http_status").get<int>(), 503, "with its status");
+    check::expect_eq(lines[2].at("status").get<std::string>(), std::string("ok"), "the last answered");
+  }
 }
 
 // And when they keep failing, it stops saying exactly why.
@@ -773,6 +797,7 @@ Config load_parent_with_helper(const ScriptedModel& model) {
   }
   static int n = 0;
   loaded->home = directory / ("helper-" + std::to_string(++n));
+  std::filesystem::remove_all(loaded->home);
   std::filesystem::create_directories(loaded->home);
   model.point(*loaded);
   for (ToolSpec& tool : loaded->tools) {
@@ -816,6 +841,127 @@ void a_subagent_answers_with_its_ending_call() {
     }
   }
   check::expect(saw_task, "the child's transcript sits under the parent's run, task and all");
+
+  const auto lines = ledger_lines(config.home);
+  check::expect_eq(lines.size(), std::size_t{3}, "the parent's two calls and the child's one");
+  std::set<std::int64_t> seqs;
+  int child_calls = 0;
+  for (const auto& line : lines) {
+    seqs.insert(line.at("seq").get<std::int64_t>());
+    check::expect_eq(line.at("run_dir").get<std::string>(), agent.run_dir().string(),
+                     "every line belongs to the root run");
+    if (line.at("caller_run_dir").get<std::string>() == child_dir.string()) ++child_calls;
+  }
+  check::expect_eq(child_calls, 1, "the child's call is recorded as it happens, as the child's");
+  check::expect_eq(seqs.size(), lines.size(), "and no two lines share a sequence number");
+}
+
+// Together bills a prompt-cache hit at a fifth of a miss; charging hits as misses
+// overstated a cached run's cost several times over.
+void cached_input_is_priced_as_a_cache_hit() {
+  ScriptedModel model({std::string(
+      R"({"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":null,)"
+      R"("tool_calls":[{"id":"done","type":"function","function":{"name":"finish_task_and_quit","arguments":"{}"}}]}}],)"
+      R"("usage":{"prompt_tokens":1000000,"completion_tokens":1000000,"prompt_tokens_details":{"cached_tokens":800000}}})")});
+  Config config = load_into_temp_home();
+  model.point(config);
+  ModelEndpoint& endpoint = config.models.front();
+  endpoint.input_price_per_mtok = 0.30;
+  endpoint.cached_input_price_per_mtok = 0.06;
+  endpoint.output_price_per_mtok = 1.20;
+  endpoint.priced = true;
+
+  Agent agent(config, config.agent_role, "go");
+  run_until_stop(agent);
+
+  const double expected = 0.2 * 0.30 + 0.8 * 0.06 + 1.20;
+  check::expect(std::abs(agent.spent_usd() - expected) < 1e-9,
+                "200k misses, 800k hits and a million out: " + std::to_string(agent.spent_usd()));
+  const auto lines = ledger_lines(config.home);
+  check::expect_eq(lines.size(), std::size_t{1}, "one call");
+  if (lines.size() == 1) {
+    check::expect_eq(lines[0].at("cached_input_tokens").get<std::int64_t>(), std::int64_t{800000},
+                     "the hits are recorded");
+    check::expect(std::abs(lines[0].at("cost_usd").get<double>() - expected) < 1e-9,
+                  "at the price the run was charged");
+  }
+}
+
+// Threads of one process and separate processes append to the same day's file.
+// Lines far over PIPE_BUF would interleave without the lock.
+void concurrent_writers_never_interleave() {
+  const std::filesystem::path home =
+      std::filesystem::temp_directory_path() / "genericharness_ledger_concurrency";
+  std::filesystem::remove_all(home);
+  const std::string padding(64 * 1024, 'x');
+  constexpr int kProcesses = 4;
+  constexpr int kThreads = 4;
+  constexpr int kLines = 50;
+
+  auto write_lines = [&](int process) {
+    UsageLedger ledger(home, "agent-" + std::to_string(process), "/runs/" + std::to_string(process));
+    std::vector<std::thread> threads;
+    for (int t = 0; t < kThreads; ++t) {
+      threads.emplace_back([&ledger, &padding] {
+        for (int i = 0; i < kLines; ++i) ledger.record({{"padding", padding}});
+      });
+    }
+    for (auto& thread : threads) thread.join();
+  };
+
+  std::vector<pid_t> children;
+  for (int p = 1; p < kProcesses; ++p) {
+    const pid_t pid = ::fork();
+    if (pid == 0) {
+      write_lines(p);
+      std::_Exit(0);
+    }
+    children.push_back(pid);
+  }
+  write_lines(0);
+  for (const pid_t pid : children) ::waitpid(pid, nullptr, 0);
+
+  std::size_t total = 0;
+  bool all_parse = true;
+  std::set<std::string> keys;
+  for (const auto& file : std::filesystem::directory_iterator(home / "usage")) {
+    std::ifstream in(file.path());
+    std::string line;
+    while (std::getline(in, line)) {
+      ++total;
+      const auto record = nlohmann::json::parse(line, nullptr, false);
+      if (record.is_discarded() || record.value("padding", "") != padding) {
+        all_parse = false;
+        continue;
+      }
+      keys.insert(record.at("run_dir").get<std::string>() + "#" +
+                  std::to_string(record.at("seq").get<std::int64_t>()));
+    }
+  }
+  check::expect(all_parse, "every line is whole");
+  check::expect_eq(total, std::size_t{kProcesses * kThreads * kLines}, "and none was lost");
+  check::expect_eq(keys.size(), total, "and every line has its own key");
+}
+
+// A writer killed mid-line must cost that line, not the next one.
+void a_torn_line_does_not_take_the_next_with_it() {
+  const std::filesystem::path home =
+      std::filesystem::temp_directory_path() / "genericharness_ledger_torn";
+  std::filesystem::remove_all(home);
+  UsageLedger ledger(home, "a", "/runs/1");
+  check::expect(ledger.record({{"n", 1}}), "first line");
+  const auto file = UsageLedger::file_for(home, utc_timestamp_ms());
+  { std::ofstream(file, std::ios::app) << R"({"n":2,"cut sho)"; }
+  check::expect(ledger.record({{"n", 3}}), "a line after the fragment");
+
+  std::ifstream in(file);
+  std::vector<int> parsed;
+  std::string line;
+  while (std::getline(in, line)) {
+    const auto record = nlohmann::json::parse(line, nullptr, false);
+    if (!record.is_discarded()) parsed.push_back(record.at("n").get<int>());
+  }
+  check::expect(parsed == std::vector<int>{1, 3}, "the fragment alone is lost");
 }
 
 void a_subagent_that_does_not_answer_fails_the_call() {
@@ -968,6 +1114,9 @@ int main() {
   repeated_failure_stops_loudly();
   a_subagent_answers_with_its_ending_call();
   a_subagent_that_does_not_answer_fails_the_call();
+  cached_input_is_priced_as_a_cache_hit();
+  concurrent_writers_never_interleave();
+  a_torn_line_does_not_take_the_next_with_it();
   a_persistent_agent_works_and_keeps_its_runs_at_home();
   a_second_run_of_the_same_agent_is_refused();
   a_run_that_fails_still_records_its_end();

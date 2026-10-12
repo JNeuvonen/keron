@@ -41,7 +41,8 @@ inline void to_json(nlohmann::json& j, const ChatMessage& message) {
 
 struct ChatResponse {
   ChatMessage message;
-  std::int64_t input_tokens = 0;
+  std::int64_t input_tokens = 0;  // includes cached_input_tokens
+  std::int64_t cached_input_tokens = 0;
   std::int64_t output_tokens = 0;
   std::string finish_reason;
   std::string model_id;  // the endpoint id we reached, not the wire name

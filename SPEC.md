@@ -88,6 +88,7 @@ Everything the harness owns on disk lives in one directory:
 ├── prompts_library/     every prompt a run or a subagent may name
 ├── runs/{role}/{id}/
 │   └── transcript.jsonl   append-only: header, then each message and turn
+├── usage/{YYYY-MM-DD}.jsonl   every provider call, by UTC day; see the usage ledger
 └── agent_homes/{agent_id}/   one per persistent agent; see `agent_id`
     ├── journal.jsonl
     ├── runs/{id}/transcript.jsonl
@@ -309,6 +310,36 @@ A failed call never counts as a turn against `max_turns`, and every retry is
 written to the run log, so a run that took three minutes is explicable
 afterwards.
 
+### The usage ledger
+
+Every provider call any run makes is appended to `usage/{UTC day}.jsonl` under
+the home: root turns, subagent turns, compaction summaries and failed calls. The
+line is written and fsynced as soon as the response arrives, before the run does
+anything with it, so a run killed at any point has already recorded what it
+spent. Logging being off does not turn it off.
+
+```json
+{"purpose":"turn","status":"ok","model_id":"minimax-m3","wire_model_id":"MiniMaxAI/MiniMax-M3",
+ "priced":true,"input_tokens":18065,"cached_input_tokens":17664,"output_tokens":104,
+ "cost_usd":0.0012,"role":"researcher","caller_run_dir":"…/runs/1791800998034",
+ "ts":1791801000123,"agent_id":"swap-1m-researcher","run_dir":"…/runs/1791800998034",
+ "pid":41233,"seq":3}
+```
+
+`purpose` is `turn` or `summarize`. A failed call has `status: "error"`,
+`http_status` and `error`, and zero tokens and cost: a refused request is not
+billed, and what a timed-out one cost is unknown. `run_dir` is the root run's;
+`caller_run_dir` is the agent that made the call, a subagent's own directory for
+its calls. `(run_dir, pid, seq)` is unique, so a reader that ingests a line twice
+can tell.
+
+Many processes share one home, and so one file. Each line is written under an
+exclusive `flock` on the file, so lines never interleave whatever their length.
+A writer killed mid-line leaves a fragment; the next writer starts on a fresh
+line, so the fragment is the only casualty. A reader takes complete lines only.
+A line the harness cannot write stops the run with `usage_ledger_failed`: spend
+nobody can see is spend no budget can hold.
+
 ### `models`
 
 Endpoints speaking the **OpenAI chat-completions** wire format, tried in order.
@@ -344,6 +375,12 @@ no top-level `effort` or `betas`.
 varies by an order of magnitude between them. The harness counts the request in
 its own tokenizer's units; a consumer whose endpoint disagrees sets a lower
 window or threshold.
+
+`input_price_per_mtok`, `output_price_per_mtok` and the optional
+`cached_input_price_per_mtok` are dollars per million tokens. A prompt-cache hit
+(`usage.prompt_tokens_details.cached_tokens`) is charged at the cached price, the
+rest of the input at the input price; without a cached price a hit is charged as
+a miss. Prices are required only when `budget.usd` is set.
 
 `api_key_env` **names the variable holding the key, never the key.** It must
 resolve, by the same rule as a tool's environment.

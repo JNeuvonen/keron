@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <map>
 #include <memory>
@@ -50,12 +51,21 @@ struct ModelEndpoint {
   double input_price_per_mtok = 0.0;
   double output_price_per_mtok = 0.0;
 
+  // What a prompt-cache hit costs. Unset means the full input price: charging a
+  // hit as a miss overstates spend, which a ceiling can live with.
+  std::optional<double> cached_input_price_per_mtok;
+
   // Absent is not the same as zero: a self-hosted endpoint is genuinely free,
   // while an unpriced one would silently contribute nothing to the ceiling.
   bool priced = false;
 
-  double cost_usd(std::int64_t input_tokens, std::int64_t output_tokens) const {
-    return (static_cast<double>(input_tokens) * input_price_per_mtok +
+  // input_tokens includes the cached ones, as the wire reports it.
+  double cost_usd(std::int64_t input_tokens, std::int64_t cached_input_tokens,
+                  std::int64_t output_tokens) const {
+    const std::int64_t cached = std::clamp<std::int64_t>(cached_input_tokens, 0, input_tokens);
+    return (static_cast<double>(input_tokens - cached) * input_price_per_mtok +
+            static_cast<double>(cached) *
+                cached_input_price_per_mtok.value_or(input_price_per_mtok) +
             static_cast<double>(output_tokens) * output_price_per_mtok) /
            1000000.0;
   }

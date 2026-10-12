@@ -117,6 +117,11 @@ std::expected<ChatResponse, ProviderError> parse_response(const std::string& bod
   if (document.contains("usage") && document["usage"].is_object()) {
     response.input_tokens = document["usage"].value("prompt_tokens", std::int64_t{0});
     response.output_tokens = document["usage"].value("completion_tokens", std::int64_t{0});
+    const auto& usage = document["usage"];
+    if (usage.contains("prompt_tokens_details") && usage["prompt_tokens_details"].is_object()) {
+      response.cached_input_tokens =
+          usage["prompt_tokens_details"].value("cached_tokens", std::int64_t{0});
+    }
   }
   response.finish_reason = string_or_empty(choice, "finish_reason");
   response.raw = document;

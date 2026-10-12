@@ -19,10 +19,16 @@ Agent::Agent(const Config& config, const std::string& role, const std::string& t
 
 Agent::Agent(const Config& config, const std::string& role, const std::string& task,
              std::filesystem::path run_dir)
+    : Agent(config, role, task, run_dir,
+            std::make_shared<UsageLedger>(config.home, config.agent_id, run_dir)) {}
+
+Agent::Agent(const Config& config, const std::string& role, const std::string& task,
+             std::filesystem::path run_dir, std::shared_ptr<UsageLedger> ledger)
     : config_(config),
       provider_(config),
       role_(role),
-      log_(std::move(run_dir), config.logging) {
+      log_(std::move(run_dir), config.logging),
+      ledger_(std::move(ledger)) {
   if (!log_.ok()) {
     halted_.store(true);
     stop_reason_ = "log_failed";
@@ -93,6 +99,51 @@ void Agent::halt(std::string_view reason) {
   stop_reason_ = std::string(reason);
   halted_.store(true);
   log_.stop(reason);
+}
+
+void Agent::record_usage(nlohmann::json call) {
+  call["role"] = role_;
+  call["caller_run_dir"] = run_dir().string();
+  if (!ledger_->record(std::move(call))) {
+    halted_.store(true);
+    if (stop_reason_.empty()) stop_reason_ = "usage_ledger_failed";
+  }
+}
+
+double Agent::charge(std::string_view purpose, const ChatResponse& response) {
+  const ModelEndpoint* model = nullptr;
+  for (const ModelEndpoint& candidate : config_.models) {
+    if (candidate.id == response.model_id) model = &candidate;
+  }
+  const double cost =
+      model ? model->cost_usd(response.input_tokens, response.cached_input_tokens,
+                              response.output_tokens)
+            : 0.0;
+  spent_usd_ += cost;
+  record_usage({{"purpose", purpose},
+                {"status", "ok"},
+                {"model_id", response.model_id},
+                {"wire_model_id", model ? model->wire_model_id : ""},
+                {"priced", model != nullptr && model->priced},
+                {"input_tokens", response.input_tokens},
+                {"cached_input_tokens", response.cached_input_tokens},
+                {"output_tokens", response.output_tokens},
+                {"cost_usd", cost}});
+  return cost;
+}
+
+// Providers do not bill a refused request, but one that timed out may have run;
+// the line says which happened, and costs nothing because nothing is known.
+void Agent::record_failed_call(std::string_view purpose, const ProviderError& error) {
+  record_usage({{"purpose", purpose},
+                {"status", "error"},
+                {"http_status", error.status},
+                {"error", error.message.substr(0, 500)},
+                {"model_id", error.model_id},
+                {"input_tokens", 0},
+                {"cached_input_tokens", 0},
+                {"output_tokens", 0},
+                {"cost_usd", 0.0}});
 }
 
 bool Agent::halt_if_over_budget() {
@@ -218,7 +269,8 @@ void Agent::start_subagent(InFlightTool& tool, const ToolSpec& spec, const ToolC
   std::filesystem::path child_dir =
       run_dir() / "subagents" / (spec.name + "-" + path_safe(call.id));
   subagents_.push_back(std::make_unique<Agent>(child_config, child_config.agent_role,
-                                               call.arguments.dump(), std::move(child_dir)));
+                                               call.arguments.dump(), std::move(child_dir),
+                                               ledger_));
   tool.subagent = subagents_.back().get();
 }
 
@@ -244,6 +296,12 @@ bool Agent::summarize_span(const nlohmann::json& tools, std::size_t cut) {
   const std::int64_t before = prompt_tokens(transcript_, tools);
   const auto response =
       provider_.chat_with(config_.compaction.compactor_model, request, nlohmann::json::array());
+  if (response) {
+    charge("summarize", *response);
+  } else {
+    record_failed_call("summarize", response.error());
+  }
+  if (halted()) return false;
   if (!response || response->message.content.empty()) {
     const std::string why = response ? "compactor returned nothing" : response.error().message;
     log_.summarize_failed(why, config_.compaction.compactor_model);
@@ -270,7 +328,9 @@ bool Agent::compact_if_needed(const nlohmann::json& tools) {
     const std::size_t cut =
         select_compaction_cut(transcript_, tools, config_.compaction.target_compaction_rate);
     // A cut that folds nothing would spend a model call to change nothing.
-    if (cut > kProtectedPrefixSize && summarize_span(tools, cut)) {
+    const bool summarized = cut > kProtectedPrefixSize && summarize_span(tools, cut);
+    if (halted()) return false;
+    if (summarized) {
       if (prompt_tokens(transcript_, tools) <
           config_.compaction.trigger_tokens(model->context_tokens)) {
         return true;
@@ -353,6 +413,8 @@ void Agent::step_agent() {
   if (!response) {
     const ProviderError& error = response.error();
     log_.turn_error(turns_ + 1, error.message, error.model_id, error.status);
+    record_failed_call("turn", error);
+    if (halted()) return;
 
     // A transient failure ends the step, not the run. Nothing about the
     // transcript changed, so the next step retries exactly this state.
@@ -372,14 +434,8 @@ void Agent::step_agent() {
   retry_attempt_ = 0;
   ++turns_;
 
-  double cost = 0.0;
-  for (const ModelEndpoint& model : config_.models) {
-    if (model.id == response->model_id) {
-      cost = model.cost_usd(response->input_tokens, response->output_tokens);
-      break;
-    }
-  }
-  spent_usd_ += cost;
+  const double cost = charge("turn", *response);
+  if (halted()) return;
 
   if (!log_.turn(turns_, *response, cost, spent_usd_)) {
     halted_.store(true);
