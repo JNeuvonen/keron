@@ -131,6 +131,12 @@ struct ContextProvider {
   std::vector<std::string> env;
   std::size_t max_output_bytes = 256 * 1024;
 
+  // The context's size in the harness tokenizer's units. Handed to the provider on
+  // stdin so it can choose what to leave out; a context over it stops the run,
+  // because silently cutting it would drop whatever happened to come last.
+  // Zero means unset.
+  std::int64_t max_tokens = 0;
+
   bool is_set() const { return !exec.empty(); }
 };
 
@@ -310,7 +316,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_ONLY_SERIALIZE(ModelEndpoint, id, base_url, w
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_ONLY_SERIALIZE(Compaction, threshold, tool_output_max_chars,
                                                   protect_recent_messages,
                                                   protect_leading_messages);
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_ONLY_SERIALIZE(ContextProvider, exec, env, max_output_bytes);
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_ONLY_SERIALIZE(ContextProvider, exec, env, max_output_bytes,
+                                                  max_tokens);
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_ONLY_SERIALIZE(Executable, path, check);
 inline void to_json(nlohmann::json& j, const ToolSpec& tool) {
   j = {{"name", tool.name},           {"description", tool.description},

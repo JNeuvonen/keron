@@ -183,6 +183,7 @@ the same id are the same agent.
 "context": {
   "exec": ["python", "${HARNESS_HOME}/context/chart_of_accounts.py"],
   "env": ["CLIENT_ID", "PERIOD"],
+  "max_tokens": 30000
 }
 ```
 
@@ -202,6 +203,14 @@ would cost a cache miss.
 
 A failing provider stops the run before a token is spent. An agent coding entries
 against a chart of accounts it could not read is worse than no run at all.
+
+`max_tokens` (optional) bounds the context in the harness tokenizer's units
+(cl100k, the same count compaction uses). The provider receives it on stdin as
+`{"max_tokens": N}`, because only the provider knows what is safe to leave out. A
+context over it stops the run as `context_unavailable` and says by how much: cutting
+the tail off would silently drop whatever happened to come last. It must be smaller
+than every model's `context_tokens`. Other tokenizers count somewhat differently,
+so a provider counting its own way should aim a few percent under.
 
 ### `compaction`
 

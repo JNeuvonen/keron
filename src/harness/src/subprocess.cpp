@@ -395,6 +395,7 @@ SubprocessResult run_context(const Config& config) {
   request.argv = provider.exec;
   if (!request.argv.empty()) request.argv[0] = config.resolve_program(provider.exec[0]);
   request.input = nlohmann::json::object();
+  if (provider.max_tokens > 0) request.input["max_tokens"] = provider.max_tokens;
   request.env = child_environment(config, provider.env);
   request.cwd = config.working_dir();
   request.max_output_bytes = provider.max_output_bytes;

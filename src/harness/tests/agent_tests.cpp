@@ -648,6 +648,31 @@ void a_failing_context_provider_stops_the_run() {
   check::expect_eq(agent.turns(), 0, "without spending a turn");
 }
 
+// The provider is told its budget so it can choose what to leave out; one that
+// ignores it stops the run rather than having its tail cut off unseen.
+void the_context_budget_reaches_the_provider_and_binds() {
+  const std::string tool =
+      (std::filesystem::path(FIXTURE_DIR) / "harness_home" / "tools" / "budget_context_tool.py").string();
+  Config config = load_into_temp_home();
+  config.context.exec = {config.executables.at("python").path, tool};
+  config.context.max_tokens = 5000;
+  Agent fits(config, config.agent_role, "go");
+  check::expect(!fits.halted(), "a context within budget starts the run: " + fits.stop_reason());
+  if (!fits.transcript().empty()) {
+    check::expect(fits.transcript().front().content.find("max_tokens=5000") != std::string::npos,
+                  "the provider was handed its budget");
+  }
+
+  Config tight = load_into_temp_home();
+  tight.context.exec = {tight.executables.at("python").path, tool};
+  tight.context.max_tokens = 100;
+  Agent over(tight, tight.agent_role, "go");
+  check::expect(over.halted(), "a context over budget stops the run");
+  check::expect(over.stop_reason().starts_with("context_unavailable") &&
+                    over.stop_reason().find("over its max_tokens of 100") != std::string::npos,
+                "and says by how much: " + over.stop_reason());
+}
+
 // ends_loop means "this tool ended the run", which a failed tool did not do.
 void a_failing_ending_tool_does_not_end_the_run() {
   // The model asks for it twice: if a failed ending tool wrongly stopped the run,
@@ -1109,6 +1134,7 @@ int main() {
   the_dollar_budget_stops_the_run();
   the_context_provider_reaches_the_system_prompt();
   a_failing_context_provider_stops_the_run();
+  the_context_budget_reaches_the_provider_and_binds();
   a_failing_ending_tool_does_not_end_the_run();
   a_transient_failure_ends_the_step_not_the_run();
   repeated_failure_stops_loudly();

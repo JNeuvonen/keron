@@ -714,7 +714,7 @@ std::expected<Config, ConfigError> load_config_within(
   if (document.contains("context")) {
     const auto& entry = document["context"];
     if (!entry.is_object()) return fail("context must be an object");
-    static const std::set<std::string> kKeys{"exec", "env", "max_output_bytes"};
+    static const std::set<std::string> kKeys{"exec", "env", "max_output_bytes", "max_tokens"};
     if (const auto problem = unknown_key(entry, kKeys, "context")) return fail(*problem);
 
     if (!entry.contains("exec")) return fail("context needs an exec");
@@ -722,6 +722,16 @@ std::expected<Config, ConfigError> load_config_within(
     if (config.context.exec.empty()) return fail("context exec is empty");
     if (entry.contains("env")) config.context.env = entry["env"].get<std::vector<std::string>>();
     config.context.max_output_bytes = entry.value("max_output_bytes", std::size_t{256 * 1024});
+    config.context.max_tokens = entry.value("max_tokens", std::int64_t{0});
+    if (entry.contains("max_tokens") && config.context.max_tokens <= 0) {
+      return fail("context.max_tokens must be positive");
+    }
+    for (const ModelEndpoint& model : config.models) {
+      if (config.context.max_tokens >= model.context_tokens && model.context_tokens > 0) {
+        return fail("context.max_tokens leaves no room in model '" + model.id + "' (" +
+                    std::to_string(model.context_tokens) + " context tokens)");
+      }
+    }
 
     if (const auto problem = expand_exec_paths(config.context.exec, config.home, "context")) {
       return fail(*problem);

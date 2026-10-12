@@ -755,6 +755,23 @@ void a_subagent_cannot_have_a_home() {
 
 }  // namespace
 
+// A budget the provider must honor has to leave the model room to work.
+void a_context_budget_must_fit_the_model() {
+  const std::string context = (test_home() / "tools" / "context_tool.py").string();
+  const auto with = [&](const std::string& name, const std::string& max_tokens) {
+    return load_config_in_home(write_variant(
+        name, config_json(required_tools(), ",\"context\":{\"exec\":[\"python\",\"" + context +
+                                  "\"],\"max_tokens\":" + max_tokens + "}")));
+  };
+  const auto fits = with("context_budget_fits", "30000");
+  check::expect(fits.has_value(), "a budget within the window loads: " +
+                                      (fits ? std::string() : fits.error().message));
+  if (fits) check::expect_eq(fits->context.max_tokens, std::int64_t{30000}, "and is kept");
+  check::expect(!with("context_budget_zero", "0").has_value(), "zero is not a budget");
+  check::expect(!with("context_budget_window", "100000").has_value(),
+                "a budget the size of the window leaves no room to work");
+}
+
 int main() {
   // A config may only declare environment variables that actually resolve, so
   // these stand in for what a scheduler would set before spawning the harness.
@@ -787,5 +804,6 @@ int main() {
   an_agent_tool_does_one_thing();
   an_agent_id_names_a_home_inside_the_harness_home();
   a_subagent_cannot_have_a_home();
+  a_context_budget_must_fit_the_model();
   return check::report("config");
 }

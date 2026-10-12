@@ -7,6 +7,7 @@
 #include <sstream>
 #include <harness/prompt.h>
 #include <harness/time.h>
+#include <harness/tokenizer.h>
 
 namespace Harness {
 
@@ -57,6 +58,15 @@ Agent::Agent(const Config& config, const std::string& role, const std::string& t
       return;
     }
     context = fetched.value.is_string() ? fetched.value.get<std::string>() : fetched.value.dump();
+    if (config.context.max_tokens > 0) {
+      const std::int64_t tokens = count_tokens(context);
+      if (tokens > config.context.max_tokens) {
+        push_message(ChatMessage{"system", build_prompt(config, "").joined(), {}, {}, {}});
+        halt("context_unavailable: the context is " + std::to_string(tokens) +
+             " tokens, over its max_tokens of " + std::to_string(config.context.max_tokens));
+        return;
+      }
+    }
   }
 
   push_message(ChatMessage{"system", build_prompt(config, context).joined(), {}, {}, {}});
