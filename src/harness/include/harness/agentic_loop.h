@@ -5,6 +5,7 @@
 #include <harness/config.h>
 #include <harness/thread_pool.h>
 
+#include <chrono>
 #include <memory>
 
 namespace Harness {
@@ -22,6 +23,11 @@ class AgenticLoop {
   RunOutcome run_agent(const Config& config, const std::string& task);
 
   const Agent& root() const { return *root_agent_; }
+
+  // Async-signal-safe. The run stops at its next step as `terminated`; a step
+  // that does not end within the grace period is abandoned.
+  static void request_termination() noexcept;
+  static constexpr std::chrono::seconds kTerminationGrace{20};
 
   AgenticLoop(const AgenticLoop&) = delete;
   AgenticLoop& operator=(const AgenticLoop&) = delete;

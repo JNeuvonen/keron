@@ -1,10 +1,18 @@
 #include <harness/agentic_loop.h>
 
+#include <atomic>
 #include <chrono>
 #include <optional>
 #include <thread>
 
 namespace Harness {
+
+namespace {
+std::atomic<bool> termination_requested{false};
+static_assert(std::atomic<bool>::is_always_lock_free, "set from a signal handler");
+}  // namespace
+
+void AgenticLoop::request_termination() noexcept { termination_requested.store(true); }
 
 AgenticLoop& AgenticLoop::instance() {
   static AgenticLoop loop;
@@ -30,19 +38,41 @@ RunOutcome AgenticLoop::run_agent(const Config& config, const std::string& task)
   }
 
   root_agent_ = std::make_unique<Agent>(config, config.agent_role, task, run_dir);
+  if (home) root_agent_->attach_inbox(Inbox(config.agent_dir() / "inbox"));
+  std::optional<std::chrono::steady_clock::time_point> deadline;
+  bool abandoned = false;
   while (!root_agent_->halted()) {
+    if (termination_requested.load() && !deadline) {
+      root_agent_->request_termination();
+      deadline = std::chrono::steady_clock::now() + kTerminationGrace;
+    }
+    if (deadline && std::chrono::steady_clock::now() >= *deadline) {
+      abandoned = true;
+      break;
+    }
     root_agent_->schedule_step();
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
   }
   // A subagent's step can still be on the pool when the root halts; it must not
   // outlive the tree it belongs to.
-  agent_step_pool_.wait_idle();
+  if (deadline && !abandoned) {
+    abandoned = !agent_step_pool_.wait_idle_for(std::chrono::duration_cast<std::chrono::milliseconds>(
+        *deadline - std::chrono::steady_clock::now()));
+  } else if (!abandoned) {
+    agent_step_pool_.wait_idle();
+  }
   wait_log_writes();
+  termination_requested.store(false);  // a request ends one run, not every later one
 
   const Agent& root = *root_agent_;
-  RunOutcome outcome{root.stop_reason(), exit_code_for(root.stop_reason()), root.turns(),
-                     root.spent_usd(), config.logging ? root.run_dir() : std::filesystem::path{},
-                     root.result()};
+  RunOutcome outcome =
+      abandoned
+          ? RunOutcome{"terminated", exit_code_for("terminated"), root.turns_seen(),
+                       root.spent_seen(), config.logging ? root.run_dir() : std::filesystem::path{},
+                       {}, true}
+          : RunOutcome{root.stop_reason(), exit_code_for(root.stop_reason()), root.turns(),
+                       root.spent_usd(), config.logging ? root.run_dir() : std::filesystem::path{},
+                       root.result()};
   // A run the journal does not record would be invisible to the next run, so the
   // caller must not treat it as having succeeded.
   if (home && !home->record_end(outcome)) {

@@ -59,13 +59,20 @@ and those are different actions on a leased tenant.
 | | |
 |---|---|
 | `0` | Finished — the agent called its terminating tool. |
-| `1` | Unfinished — a limit stopped it: turns, wall clock, dollars, context. The work is resumable. |
+| `1` | Unfinished — a limit stopped it (turns, wall clock, dollars, context), or it was terminated. The work is resumable. |
 | `2` | Usage — the config or the invocation is wrong. |
 | `3` | Failed — a provider error, an unreadable context, a broken log. It will not resolve on its own. |
 | `4` | Busy — another run of this `agent_id` holds its home. Nothing ran. |
 
 Stopping without calling the terminating tool counts as **unfinished**, not
 finished: the model answered but never said it was done.
+
+**SIGTERM or SIGINT stops a run as `terminated`**, exit code `1`, with the end
+in the journal like any other stop. The run halts at its next step, and running
+tools are killed. A step still on a provider call after 20 seconds is
+abandoned: the outcome reports the turns and spend as of its last finished
+step, and the process exits without waiting for that call to return. A call
+abandoned this way may still be billed and is missing from the usage ledger.
 
 **stdout carries exactly one line, the outcome, as JSON.** It is what a caller
 parses; stderr is a human-readable summary and is never meant to be parsed.
@@ -91,6 +98,7 @@ Everything the harness owns on disk lives in one directory:
 ├── usage/{YYYY-MM-DD}.jsonl   every provider call, by UTC day; see the usage ledger
 └── agent_homes/{agent_id}/   one per persistent agent; see `agent_id`
     ├── journal.jsonl
+    ├── inbox/{tmp,new,cur}/   messages for the agent; see `agent_id`
     ├── runs/{id}/transcript.jsonl
     └── …                  whatever the agent keeps
 ```
@@ -165,6 +173,17 @@ consumer's knowledge, so the harness provides only what a tool cannot:
   synced outside the transcript's writer, so **a `start` with no `end` is a run
   that was killed**. A tool could not write this: it never learns that the run
   hit a limit or died.
+- **An inbox**, `inbox/`, a maildir anyone may leave a message in. A sender
+  writes `tmp/{id}.json`, then renames it into `new/`, so the harness never sees
+  half a message. A message is `{"from": "…", "body": "…", "sent_at": "…"}`;
+  ids should sort by time, since messages are delivered in name order. Before
+  each turn, waiting messages are added to the conversation as one user message,
+  each attributed to its sender. A `sleep` in progress ends early when one
+  arrives, and says so. A message moves to `cur/` once a turn has answered it,
+  so one that reached a run which then failed is delivered again by the next.
+  Bodies over 32,000 characters are cut, with a note. Sending is the consumer's:
+  a tool that writes the file is all it takes. So is waking an agent that is not
+  running, since no harness process exists to notice.
 - **One run at a time.** The home is locked for the length of the run. A second
   run of the same `agent_id`, from any process, stops before doing anything with
   `agent_busy` and exit code `4`.

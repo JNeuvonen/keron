@@ -2,6 +2,7 @@
 
 #include <harness/chat.h>
 #include <harness/config.h>
+#include <harness/inbox.h>
 #include <harness/provider.h>
 #include <harness/run_log.h>
 #include <harness/subprocess.h>
@@ -54,6 +55,16 @@ class Agent {
   Agent& operator=(const Agent&) = delete;
 
   void schedule_step();
+
+  // Messages left in the inbox reach the model between turns, and cut a sleep
+  // short. Only a root agent with a home has one.
+  void attach_inbox(Inbox inbox) { inbox_.emplace(std::move(inbox)); }
+
+  // Safe from any thread: the next step stops the run as `terminated`.
+  void request_termination() { termination_requested_.store(true); }
+  // What a run that cannot wait for its step to end reports.
+  int turns_seen() const { return turns_seen_.load(); }
+  double spent_seen() const { return spent_seen_.load(); }
   bool step_in_progress() const { return step_in_progress_.load(); }
 
   bool halted() const { return halted_.load(); }
@@ -97,6 +108,8 @@ class Agent {
   void dispatch_tools(const std::vector<ToolCall>& calls);
   void start_subagent(InFlightTool& tool, const ToolSpec& spec, const ToolCall& call);
   void push_message(ChatMessage message);
+  bool deliver_messages();
+  bool inbox_has_new();
   void halt(std::string_view reason);
 
   // Prices a provider call, adds it to our spend and puts it in the ledger. A
@@ -131,6 +144,13 @@ class Agent {
   double spent_usd_ = 0.0;
   int retry_attempt_ = 0;
   std::atomic<std::int64_t> retry_at_ms_{0};
+
+  std::optional<Inbox> inbox_;
+  std::int64_t inbox_checked_ms_ = 0;
+  std::vector<std::string> delivering_;  // in the transcript, not yet answered by a turn
+  std::atomic<bool> termination_requested_{false};
+  std::atomic<int> turns_seen_{0};
+  std::atomic<double> spent_seen_{0.0};
   std::chrono::steady_clock::time_point started_ = std::chrono::steady_clock::now();
 };
 

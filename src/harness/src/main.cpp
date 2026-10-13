@@ -1,6 +1,8 @@
 #include <harness/agentic_loop.h>
 #include <harness/config.h>
 
+#include <csignal>
+#include <cstdlib>
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -43,10 +45,19 @@ int main(int argc, char** argv) {
     return 2;
   }
 
+  // Whoever stops us gets a run that says it was stopped, in the journal and the
+  // outcome, instead of one that simply ends.
+  struct sigaction stop {};
+  stop.sa_handler = [](int) { Harness::AgenticLoop::request_termination(); };
+  sigemptyset(&stop.sa_mask);
+  ::sigaction(SIGTERM, &stop, nullptr);
+  ::sigaction(SIGINT, &stop, nullptr);
+
   const Harness::RunOutcome outcome = Harness::AgenticLoop::instance().run_agent(*config, task);
   std::cerr << outcome.stop_reason << " (" << outcome.turns << " turns, $" << outcome.spent_usd
             << ")\n";
   // The one line a caller parses; stderr stays a log.
-  std::cout << outcome.to_json().dump() << '\n';
+  std::cout << outcome.to_json().dump() << std::endl;
+  if (outcome.steps_abandoned) std::_Exit(outcome.exit_code);
   return outcome.exit_code;
 }

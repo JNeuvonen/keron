@@ -18,6 +18,9 @@ struct RunOutcome {
   double spent_usd = 0.0;
   std::filesystem::path run_dir;  // empty when nothing was written
   std::string result;             // what the ending tool returned
+  // Terminated while a step was still on the pool: the process must end without
+  // joining it, since a provider call can hold it for minutes.
+  bool steps_abandoned = false;
 
   nlohmann::json to_json() const;
 };

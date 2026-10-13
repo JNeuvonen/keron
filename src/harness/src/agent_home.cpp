@@ -1,4 +1,5 @@
 #include <harness/agent_home.h>
+#include <harness/inbox.h>
 #include <harness/time.h>
 
 #include <cerrno>
@@ -30,6 +31,7 @@ std::expected<AgentHome, AgentHome::Refusal> AgentHome::claim(const Config& conf
   const std::filesystem::path dir = config.agent_dir();
   std::error_code code;
   std::filesystem::create_directories(dir / "runs", code);
+  if (!code && !Inbox::create(dir / "inbox")) code = std::make_error_code(std::errc::io_error);
   if (code) {
     return std::unexpected(Refusal{false, "cannot create " + dir.string() + ": " + code.message()});
   }

@@ -22,6 +22,11 @@ void ThreadPool::wait_idle() {
   idle_cv_.wait(lock, [this] { return jobs_.empty() && busy_ == 0; });
 }
 
+bool ThreadPool::wait_idle_for(std::chrono::milliseconds timeout) {
+  std::unique_lock lock(mutex_);
+  return idle_cv_.wait_for(lock, timeout, [this] { return jobs_.empty() && busy_ == 0; });
+}
+
 void ThreadPool::worker() {
   for (;;) {
     std::function<void()> job;

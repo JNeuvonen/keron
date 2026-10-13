@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <functional>
@@ -25,6 +26,8 @@ class ThreadPool {
   auto submit(F&& job) -> std::future<std::invoke_result_t<F>>;
 
   void wait_idle();
+  // False if still busy at the deadline.
+  bool wait_idle_for(std::chrono::milliseconds timeout);
 
  private:
   void worker();

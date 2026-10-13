@@ -1,5 +1,6 @@
 #include <harness/agent.h>
 #include <harness/agentic_loop.h>
+#include <harness/inbox.h>
 #include <harness/provider.h>
 #include <harness/time.h>
 #include <harness/usage_ledger.h>
@@ -1106,6 +1107,98 @@ void a_run_that_fails_still_records_its_end() {
                 "and the journal says so");
 }
 
+void leave_message(const Config& config, const std::string& id, const std::string& from,
+                   const std::string& body) {
+  const std::filesystem::path inbox = config.agent_dir() / "inbox";
+  std::filesystem::create_directories(inbox / "tmp");
+  std::filesystem::create_directories(inbox / "new");
+  std::ofstream(inbox / "tmp" / (id + ".json")) << nlohmann::json{{"from", from}, {"body", body}}.dump();
+  std::filesystem::rename(inbox / "tmp" / (id + ".json"), inbox / "new" / (id + ".json"));
+}
+
+void a_waiting_message_reaches_the_model_before_its_first_turn() {
+  ScriptedModel model({finish_task_and_quit_reply()});
+  Config config = persistent_agent(model, "reader");
+  leave_message(config, "0001-lead", "research_lead", "use one month, not one year");
+
+  const RunOutcome outcome = AgenticLoop::instance().run_agent(config, "study reversal");
+  check::expect_eq(outcome.stop_reason, std::string("ends_loop"), "the run finishes");
+  check::expect(!model.requests.empty(), "the model was asked");
+  if (model.requests.empty()) return;
+  const auto request = nlohmann::json::parse(model.requests.front());
+  const auto& messages = request["messages"];
+  const std::string last = messages.back().value("content", "");
+  check::expect(last.find("from=\"research_lead\"") != std::string::npos &&
+                    last.find("use one month, not one year") != std::string::npos,
+                "the message follows the task, attributed: " + last);
+  check::expect(std::filesystem::exists(config.agent_dir() / "inbox" / "cur" / "0001-lead.json") &&
+                    !std::filesystem::exists(config.agent_dir() / "inbox" / "new" / "0001-lead.json"),
+                "and is moved to cur/ once a turn answered it");
+}
+
+void a_message_cuts_a_sleep_short_and_is_delivered() {
+  ScriptedModel model({tool_reply("[" + sleep_call("s1", 30) + "]"), finish_task_and_quit_reply()});
+  Config config = persistent_agent(model, "sleeper");
+  Inbox::create(config.agent_dir() / "inbox");
+
+  const auto started = std::chrono::steady_clock::now();
+  std::thread sender([&config] {
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    leave_message(config, "0002-lead", "research_lead", "the job you wait on was cancelled");
+  });
+  const RunOutcome outcome = AgenticLoop::instance().run_agent(config, "wait for the job");
+  sender.join();
+  const auto elapsed = std::chrono::steady_clock::now() - started;
+
+  check::expect_eq(outcome.stop_reason, std::string("ends_loop"), "the run finishes");
+  check::expect(elapsed < std::chrono::seconds(5), "long before the 30 second sleep would have");
+  const auto& transcript = AgenticLoop::instance().root().transcript();
+  check::expect(tool_content(transcript, "s1").find("\"woken_by\":\"message\"") != std::string::npos,
+                "the sleep says what woke it: " + tool_content(transcript, "s1"));
+  check::expect(model.requests.size() == 2 &&
+                    model.requests[1].find("the job you wait on was cancelled") != std::string::npos,
+                "and the next request carries the message");
+}
+
+void a_message_no_turn_answered_waits_for_the_next_run() {
+  FlakyEndpoint endpoint({400});
+  Config config = agent_config(endpoint.port);
+  config.agent_id = "unanswered";
+  config.retry.attempts = 1;
+  leave_message(config, "0003-lead", "research_lead", "are you there?");
+
+  const RunOutcome outcome = AgenticLoop::instance().run_agent(config, "go");
+  check::expect(outcome.stop_reason.starts_with("provider_error"), "the only call fails");
+  check::expect(std::filesystem::exists(config.agent_dir() / "inbox" / "new" / "0003-lead.json"),
+                "so the message is still new, for the run that will answer it");
+}
+
+void termination_stops_a_run_as_resumable() {
+  ScriptedModel model({tool_reply("[" + sleep_call("s1", 30) + "]")});
+  Config config = persistent_agent(model, "stopped");
+
+  std::thread stopper([] {
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    AgenticLoop::request_termination();
+  });
+  const auto started = std::chrono::steady_clock::now();
+  const RunOutcome outcome = AgenticLoop::instance().run_agent(config, "long work");
+  stopper.join();
+
+  check::expect_eq(outcome.stop_reason, std::string("terminated"), "the run says it was stopped");
+  check::expect_eq(outcome.exit_code, static_cast<int>(kUnfinished), "as resumable, not failed");
+  check::expect(!outcome.steps_abandoned, "its step ended in time");
+  check::expect(std::chrono::steady_clock::now() - started < std::chrono::seconds(5), "promptly");
+  const auto journal = read_jsonl(config.agent_dir() / "journal.jsonl");
+  check::expect(journal.size() == 2 && journal[1].value("stop_reason", "") == "terminated",
+                "and the journal records it");
+
+  ScriptedModel again({finish_task_and_quit_reply()});
+  again.point(config);
+  check::expect_eq(AgenticLoop::instance().run_agent(config, "next").stop_reason,
+                   std::string("ends_loop"), "the request does not stop the next run");
+}
+
 void a_text_result_stays_text() {
   RunOutcome outcome{"ends_loop", kFinished, 1, 0.0, {}, "plain words"};
   check::expect_eq(outcome.to_json()["result"].get<std::string>(), std::string("plain words"),
@@ -1147,5 +1240,9 @@ int main() {
   a_second_run_of_the_same_agent_is_refused();
   a_run_that_fails_still_records_its_end();
   a_text_result_stays_text();
+  a_waiting_message_reaches_the_model_before_its_first_turn();
+  a_message_cuts_a_sleep_short_and_is_delivered();
+  a_message_no_turn_answered_waits_for_the_next_run();
+  termination_stops_a_run_as_resumable();
   return check::report("agent");
 }

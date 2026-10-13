@@ -2,6 +2,7 @@
 #include <harness/agentic_loop.h>
 #include <harness/compaction.h>
 
+#include <algorithm>
 #include <cctype>
 #include <fstream>
 #include <sstream>
@@ -98,6 +99,8 @@ int exit_code_for(std::string_view stop_reason) {
   // The model stopped talking without calling its terminating tool, so it did not
   // say it was done — that is unfinished work, not a completed task.
   if (stop_reason == "no_tool_calls") return kUnfinished;
+  // Whoever stopped it decides whether it continues; nothing about it failed.
+  if (stop_reason == "terminated") return kUnfinished;
   if (stop_reason == "max_turns" || stop_reason == "wall_clock" ||
       stop_reason == "context_exhausted" || stop_reason.starts_with("usd_budget")) {
     return kUnfinished;
@@ -208,9 +211,16 @@ void Agent::collect_finished_tools() {
       }
       continue;
     }
-    if (tool.sleep_until && now >= *tool.sleep_until) {
-      tool.content = nlohmann::json{{"slept", tool.sleep_seconds}}.dump();
-      tool.finished = true;
+    if (tool.sleep_until) {
+      if (now >= *tool.sleep_until) {
+        tool.content = nlohmann::json{{"slept", tool.sleep_seconds}}.dump();
+        tool.finished = true;
+      } else if (inbox_has_new()) {
+        const double left = std::chrono::duration<double>(*tool.sleep_until - now).count();
+        tool.content = nlohmann::json{{"slept", tool.sleep_seconds - left},
+                                      {"woken_by", "message"}}.dump();
+        tool.finished = true;
+      }
     }
   }
 }
@@ -365,6 +375,17 @@ bool Agent::compact_if_needed(const nlohmann::json& tools) {
 }
 
 void Agent::run_step() {
+  const auto done = [this] {
+    turns_seen_.store(turns_);
+    spent_seen_.store(spent_usd_);
+    step_in_progress_.store(false);
+  };
+  if (termination_requested_.load()) {
+    halt("terminated");
+    done();
+    return;
+  }
+
   for (auto& subagent : subagents_) {
     subagent->schedule_step();
   }
@@ -377,12 +398,36 @@ void Agent::run_step() {
   }
   if (!in_flight_tools_.empty() && !any_finished) {
     halt_if_over_budget();
-    step_in_progress_.store(false);
+    done();
     return;
   }
 
   step_agent();
-  step_in_progress_.store(false);
+  done();
+}
+
+bool Agent::inbox_has_new() {
+  if (!inbox_) return false;
+  const std::int64_t now = steady_now_ms();
+  if (now - inbox_checked_ms_ < 500) return false;
+  inbox_checked_ms_ = now;
+  return inbox_->has_new();
+}
+
+// A message counts as delivered once a turn has answered it: one that reached
+// the transcript of a run which then failed stays in new/ for the next run.
+bool Agent::deliver_messages() {
+  if (!inbox_) return true;
+  std::vector<InboxMessage> fresh;
+  for (InboxMessage& message : inbox_->waiting()) {
+    if (std::find(delivering_.begin(), delivering_.end(), message.id) == delivering_.end()) {
+      fresh.push_back(std::move(message));
+    }
+  }
+  if (fresh.empty()) return true;
+  push_message(ChatMessage{"user", Inbox::format(fresh), {}, {}, {}});
+  for (const InboxMessage& message : fresh) delivering_.push_back(message.id);
+  return !halted();
 }
 
 void Agent::step_agent() {
@@ -415,6 +460,7 @@ void Agent::step_agent() {
   if (!in_flight_tools_.empty()) return;
 
   if (halt_if_over_budget()) return;
+  if (!deliver_messages()) return;
 
   const nlohmann::json tools = tool_schemas(config_.tools);
   if (!compact_if_needed(tools)) return;
@@ -455,6 +501,13 @@ void Agent::step_agent() {
 
   push_message(response->message);
   if (halted()) return;
+  for (const std::string& id : delivering_) {
+    if (!inbox_->mark_delivered(InboxMessage{id, {}, {}, {}})) {
+      halt("inbox_failed: cannot move message " + id + " out of new/");
+      return;
+    }
+  }
+  delivering_.clear();
 
   if (response->message.tool_calls.empty()) {
     halt("no_tool_calls");
