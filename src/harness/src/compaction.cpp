@@ -131,7 +131,9 @@ std::size_t select_compaction_cut(const std::vector<ChatMessage>& messages,
 }
 
 std::string build_compaction_request(const std::vector<ChatMessage>& messages, std::size_t cut) {
-  std::string material;
+  // Shown bare, the material reads as a conversation to continue, and a model
+  // continues it: the "summary" comes back as one more imitated turn.
+  std::string material = "<transcript>\n";
   for (std::size_t i = 0; i < std::min(cut, messages.size()); ++i) {
     const ChatMessage& m = messages[i];
     material += "[" + m.role + "] ";
@@ -141,6 +143,10 @@ std::string build_compaction_request(const std::vector<ChatMessage>& messages, s
     }
     material += "\n\n";
   }
+  material +=
+      "</transcript>\n\nWrite the checkpoint for the transcript above, as your instructions "
+      "say. Do not continue the transcript and do not imitate its turns: output only the "
+      "checkpoint.";
   return material;
 }
 

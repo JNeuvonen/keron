@@ -558,6 +558,35 @@ void over_the_trigger_the_oldest_work_is_summarized() {
   check::expect(logged, "a summarize record is appended");
 }
 
+// A model that echoes the material back has written no checkpoint. Keeping it would
+// spend the call and buy no room, so the run carries on unsummarized instead.
+void a_summary_that_does_not_compress_is_refused() {
+  std::string echoed;
+  for (int i = 0; i < 300; ++i) echoed += "calls echo again and again ";
+  ScriptedModel model({tool_reply("[" + echo_call("c1", 1) + "]"),
+                       tool_reply("[" + echo_call("c2", 2) + "]"), summary_reply(echoed),
+                       finish_task_and_quit_reply()});
+  Config config = load_into_temp_home();
+  model.point(config);
+  config.compaction.trigger_tokens = 1;
+
+  Agent agent(config, config.agent_role, "do the thing");
+  run_until_stop(agent);
+
+  check::expect_eq(agent.stop_reason(), std::string("ends_loop"), "the run still finishes");
+  if (model.requests.size() < 4) {
+    check::expect(false, "two turns, the refused summary, the last turn");
+    return;
+  }
+  check::expect(model.requests[3].find("[compacted-context]") == std::string::npos,
+                "the echo never reaches the transcript");
+  bool refused = false;
+  for (const auto& record : read_jsonl(transcript_path(agent))) {
+    if (record.value("type", "") == "summarize_failed") refused = true;
+  }
+  check::expect(refused, "and the refusal is logged");
+}
+
 }  // namespace
 
 // Serves a canned sequence of statuses, so the retry path is exercised rather
@@ -1286,6 +1315,7 @@ int main() {
   sleep_rejects_a_bad_seconds();
   a_large_tool_result_is_truncated_on_the_next_request();
   over_the_trigger_the_oldest_work_is_summarized();
+  a_summary_that_does_not_compress_is_refused();
   every_request_answers_all_of_its_tool_calls();
   exit_codes_separate_finished_unfinished_and_failed();
   the_dollar_budget_stops_the_run();

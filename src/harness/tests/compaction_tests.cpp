@@ -283,6 +283,11 @@ void the_request_carries_the_material_not_the_instruction() {
   const std::string request = build_compaction_request(messages, messages.size());
   check::expect(request.find("the task") != std::string::npos, "the material includes the task");
   check::expect(request.find("calls query") != std::string::npos, "and what the agent did");
+  check::expect(request.starts_with("<transcript>") &&
+                    request.find("</transcript>") != std::string::npos,
+                "fenced, so it reads as material rather than a conversation to continue");
+  check::expect(request.find("Do not continue the transcript") != std::string::npos,
+                "and closed with what to do with it");
   check::expect(request.find("CHECKPOINT") == std::string::npos,
                 "but no instruction: that is the consumer's role prompt, not ours");
 }
