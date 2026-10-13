@@ -481,7 +481,7 @@ void a_large_tool_result_is_truncated_on_the_next_request() {
                        finish_task_and_quit_reply()});
   Config config = load_into_temp_home();
   model.point(config);
-  config.compaction.threshold = 0.5;
+  config.compaction.trigger_tokens = 4000;
   config.compaction.tool_output_max_chars = 80;
   config.compaction.protect_leading_messages = 0;
   config.compaction.protect_recent_messages = 0;
@@ -513,6 +513,49 @@ void a_large_tool_result_is_truncated_on_the_next_request() {
     if (record.value("type", "") == "compact") logged = true;
   }
   check::expect(logged, "a compact record is appended");
+}
+
+std::string summary_reply(const std::string& text) {
+  return R"({"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":")" + text +
+         R"("}}],"usage":{"prompt_tokens":1,"completion_tokens":1}})";
+}
+
+// No compactor role configured: the harness still summarizes, with its own
+// instruction, rather than letting the run grow until the window ends it.
+void over_the_trigger_the_oldest_work_is_summarized() {
+  ScriptedModel model({tool_reply("[" + echo_call("c1", 1) + "]"),
+                       tool_reply("[" + echo_call("c2", 2) + "]"), summary_reply("CHECKPOINT-ONE"),
+                       finish_task_and_quit_reply()});
+  Config config = load_into_temp_home();
+  model.point(config);
+  config.compaction.trigger_tokens = 1;
+  config.compaction.compactor_role.clear();
+
+  Agent agent(config, config.agent_role, "do the thing");
+  run_until_stop(agent);
+
+  check::expect_eq(agent.stop_reason(), std::string("ends_loop"), "the run finishes normally");
+  check::expect_eq(model.requests.size(), std::size_t{4}, "two turns, one summary, the last turn");
+  if (model.requests.size() < 4) return;
+
+  const auto summary_request = nlohmann::json::parse(model.requests[2]);
+  check::expect(!summary_request.contains("tools"), "the summary call offers no tools");
+  check::expect(summary_request.dump().find("context checkpoint") != std::string::npos,
+                "and carries the harness's own instruction");
+
+  const std::string after = model.requests[3];
+  check::expect(after.find("[compacted-context]") != std::string::npos &&
+                    after.find("CHECKPOINT-ONE") != std::string::npos,
+                "the next turn carries the summary");
+  check::expect(after.find("\"c1\"") == std::string::npos, "the folded turn is gone from the wire");
+  check::expect(after.find("\"c2\"") != std::string::npos, "the newest turn is kept as it was");
+  check::expect(after.find("do the thing") != std::string::npos, "the task is kept verbatim");
+
+  bool logged = false;
+  for (const auto& record : read_jsonl(transcript_path(agent))) {
+    if (record.value("type", "") == "summarize") logged = true;
+  }
+  check::expect(logged, "a summarize record is appended");
 }
 
 }  // namespace
@@ -1242,6 +1285,7 @@ int main() {
   sleep_waits_the_requested_duration();
   sleep_rejects_a_bad_seconds();
   a_large_tool_result_is_truncated_on_the_next_request();
+  over_the_trigger_the_oldest_work_is_summarized();
   every_request_answers_all_of_its_tool_calls();
   exit_codes_separate_finished_unfinished_and_failed();
   the_dollar_budget_stops_the_run();

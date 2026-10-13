@@ -62,6 +62,24 @@ std::vector<ChatMessage> build_compacted_transcript(const std::vector<ChatMessag
 // prompt; this is only the material.
 std::string build_compaction_request(const std::vector<ChatMessage>& messages, std::size_t cut);
 
+// The instruction when a consumer names no compactor role. Generic on purpose: it
+// asks for what any successor needs, and a consumer that knows better says so.
+inline constexpr std::string_view kDefaultCompactorInstruction =
+    "You are writing a context checkpoint. The material below is the earlier part of "
+    "an agent's run; it is about to be removed from the agent's context and replaced "
+    "by what you write. The agent keeps its instructions and every message it was "
+    "sent, verbatim, so do not restate them. Record what it did and learned:\n\n"
+    "- Facts established, with the exact numbers, identifiers, file paths, job ids, "
+    "commands and error messages they rest on. Copy these verbatim; never round or "
+    "paraphrase a number.\n"
+    "- Decisions made, and why.\n"
+    "- Work in progress: what was started and not finished, and anything it is "
+    "waiting on.\n"
+    "- Open questions and anything that looked wrong.\n"
+    "- What it was about to do next.\n\n"
+    "Be terse and specific. The agent will trust this completely and cannot check it "
+    "against what you are reading.";
+
 enum class CompactOutcome { send, context_exhausted };
 
 struct CompactResult {
@@ -69,11 +87,12 @@ struct CompactResult {
   std::vector<CompactCut> cuts;
 };
 
-// Truncates oldest unprotected tool results until the request is under
-// threshold * context_tokens, or there is nothing left to cut. Mutates
-// messages in place. context_exhausted only when the count is still past
-// the window itself.
+// Truncates oldest unprotected tool results until the request is under the
+// trigger, or there is nothing left to cut. Mutates messages in place.
+// context_exhausted only when the count is still past the window itself.
+// `scale` converts our count into the provider's: provider tokens per counted one.
 CompactResult compact_transcript(std::vector<ChatMessage>& messages, const nlohmann::json& tools,
-                                 const Compaction& compaction, std::int64_t context_tokens);
+                                 const Compaction& compaction, std::int64_t context_tokens,
+                                 double scale = 1.0);
 
 }  // namespace Harness

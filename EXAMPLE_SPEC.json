@@ -23,7 +23,7 @@
     ]
   },
   "compaction": {
-    "threshold": 0.75,
+    "trigger_tokens": 100000,
     "target_compaction_rate": 0.5,
     "compactor_role": "compactor",
     "tool_output_max_chars": 2000,

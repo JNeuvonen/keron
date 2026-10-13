@@ -174,13 +174,17 @@ std::vector<ChatMessage> build_compacted_transcript(const std::vector<ChatMessag
 }
 
 CompactResult compact_transcript(std::vector<ChatMessage>& messages, const nlohmann::json& tools,
-                                 const Compaction& compaction, std::int64_t context_tokens) {
+                                 const Compaction& compaction, std::int64_t context_tokens,
+                                 double scale) {
   CompactResult result;
-  const std::int64_t limit = compaction.trigger_tokens(context_tokens);
-  while (prompt_tokens(messages, tools) >= limit) {
+  const auto measured = [&] {
+    return static_cast<std::int64_t>(static_cast<double>(prompt_tokens(messages, tools)) * scale);
+  };
+  const std::int64_t limit = compaction.trigger(context_tokens);
+  while (measured() >= limit) {
     CompactCut cut;
     if (!truncate_next_tool_result(messages, compaction, cut)) {
-      if (prompt_tokens(messages, tools) >= context_tokens) {
+      if (measured() >= context_tokens) {
         result.outcome = CompactOutcome::context_exhausted;
       }
       return result;

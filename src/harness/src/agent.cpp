@@ -290,18 +290,22 @@ void Agent::start_subagent(InFlightTool& tool, const ToolSpec& spec, const ToolC
 // afterwards — which is the usual order — builds the summary from mutilated
 // inputs, losing exactly what it existed to preserve.
 bool Agent::summarize_span(const nlohmann::json& tools, std::size_t cut) {
-  const std::string role_file = config_.compaction.compactor_role + ".md";
-  const std::filesystem::path prompt = config_.prompt_path(role_file);
-  std::ifstream stream(prompt);
-  if (!stream) {
-    log_.summarize_failed("cannot read compactor role: " + prompt.string(), {});
-    return false;
+  std::string instruction(kDefaultCompactorInstruction);
+  if (!config_.compaction.compactor_role.empty()) {
+    const std::filesystem::path prompt =
+        config_.prompt_path(config_.compaction.compactor_role + ".md");
+    std::ifstream stream(prompt);
+    if (!stream) {
+      log_.summarize_failed("cannot read compactor role: " + prompt.string(), {});
+      return false;
+    }
+    std::ostringstream buffer;
+    buffer << stream.rdbuf();
+    instruction = buffer.str();
   }
-  std::ostringstream buffer;
-  buffer << stream.rdbuf();
 
   std::vector<ChatMessage> request;
-  request.push_back(ChatMessage{"system", buffer.str(), {}, {}, {}});
+  request.push_back(ChatMessage{"system", instruction, {}, {}, {}});
   request.push_back(
       ChatMessage{"user", build_compaction_request(transcript_, cut), {}, {}, {}});
 
@@ -326,31 +330,46 @@ bool Agent::summarize_span(const nlohmann::json& tools, std::size_t cut) {
   return true;
 }
 
-// Summarize when a role is configured, truncate when it is not or when the
-// summarizer failed. A compaction failure must never end a run that could have
-// continued on less context.
-bool Agent::compact_if_needed(const nlohmann::json& tools) {
-  const ModelEndpoint* model = &config_.model;
-  if (prompt_tokens(transcript_, tools) < config_.compaction.trigger_tokens(model->context_tokens)) {
-    return true;
-  }
+std::int64_t Agent::measured_tokens(const nlohmann::json& tools) const {
+  return static_cast<std::int64_t>(static_cast<double>(prompt_tokens(transcript_, tools)) *
+                                   token_scale_);
+}
 
-  if (!config_.compaction.compactor_role.empty()) {
+// A count far from ours is a provider that does not report usage, or reports it
+// some other way, rather than a different tokenizer; those differ by tens of percent.
+void Agent::calibrate(std::int64_t counted, const ChatResponse& response) {
+  if (counted <= 0 || response.input_tokens <= 0) return;
+  const double scale =
+      static_cast<double>(response.input_tokens) / static_cast<double>(counted);
+  if (scale >= 0.5 && scale <= 2.0) token_scale_ = scale;
+}
+
+// Summarize first, at full fidelity, and again while still over: each pass folds
+// the earlier summary in. Truncate only what summarizing could not reach, or when
+// it failed. A compaction failure must never end a run that could have continued
+// on less context.
+bool Agent::compact_if_needed(const nlohmann::json& tools) {
+  const std::int64_t window = config_.model.context_tokens;
+  const std::int64_t trigger = config_.compaction.trigger(window);
+  if (measured_tokens(tools) < trigger) return true;
+
+  for (int pass = 0; pass < kMaxSummaryPasses && measured_tokens(tools) >= trigger; ++pass) {
     const std::size_t cut =
         select_compaction_cut(transcript_, tools, config_.compaction.target_compaction_rate);
-    // A cut that folds nothing would spend a model call to change nothing.
-    const bool summarized = cut > kProtectedPrefixSize && summarize_span(tools, cut);
-    if (halted()) return false;
-    if (summarized) {
-      if (prompt_tokens(transcript_, tools) <
-          config_.compaction.trigger_tokens(model->context_tokens)) {
-        return true;
-      }
+    // A span holding nothing but the last summary would spend a call to say it again.
+    std::size_t work = 0;
+    for (std::size_t i = kProtectedPrefixSize; i < cut && i < transcript_.size(); ++i) {
+      if (!is_summary_message(transcript_[i])) ++work;
     }
+    if (work == 0) break;
+    const bool summarized = summarize_span(tools, cut);
+    if (halted()) return false;
+    if (!summarized) break;
   }
+  if (measured_tokens(tools) < trigger) return true;
 
   const CompactResult compacted =
-      compact_transcript(transcript_, tools, config_.compaction, model->context_tokens);
+      compact_transcript(transcript_, tools, config_.compaction, window, token_scale_);
   for (const CompactCut& cut : compacted.cuts) {
     if (!log_.compact(cut.tool_call_id, cut.chars_before, cut.chars_after)) {
       halted_.store(true);
@@ -456,6 +475,7 @@ void Agent::step_agent() {
   const nlohmann::json tools = tool_schemas(config_.tools);
   if (!compact_if_needed(tools)) return;
 
+  const std::int64_t counted = prompt_tokens(transcript_, tools);
   const auto response = provider_.chat(transcript_, tools);
   if (!response) {
     const ProviderError& error = response.error();
@@ -480,6 +500,7 @@ void Agent::step_agent() {
   }
   retry_attempt_ = 0;
   ++turns_;
+  calibrate(counted, *response);
 
   const double cost = charge("turn", *response);
   if (halted()) return;

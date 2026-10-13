@@ -71,9 +71,6 @@ struct ModelEndpoint {
   }
 };
 
-// When the request the harness is about to send reaches threshold of the
-// model's context_tokens, old tool results are truncated oldest-first. The
-// count is ours — count_tokens of the payload — not the provider's usage.
 // Endpoints fail transiently all the time. Without this a single 429 ends a run
 // mid-way through, having already spent the tokens that got it there.
 struct Retry {
@@ -82,9 +79,14 @@ struct Retry {
   int max_delay_ms = 30000;
 };
 
+// When the request the harness is about to send reaches trigger_tokens, the
+// oldest work is folded into a summary, and old tool results are truncated only
+// if summarizing cannot get it back under.
 struct Compaction {
-  // Fraction of the model's context_tokens at which compaction starts.
-  double threshold = 0.75;
+  // An absolute count, not a share of the window: a window of a million tokens
+  // says nothing about how much context a turn should carry, and every token on
+  // it is paid for and waited on each turn. 0 means half the window.
+  std::int64_t trigger_tokens = 0;
 
   // How much of the transcript one compaction folds into a summary. A rate
   // rather than a target utilization: it is independent of window size and
@@ -93,9 +95,9 @@ struct Compaction {
   // threshold.
   double target_compaction_rate = 0.5;
 
-  // A role in the prompt library that writes the summary. Absent means
-  // truncation only — the intelligent tier is opt-in, because what is worth
-  // keeping is the consumer's knowledge and not the harness's.
+  // A role in the prompt library that writes the summary. Absent means the
+  // harness's own generic instruction; a consumer knows better what is worth
+  // keeping, and says so here.
   std::string compactor_role;
 
   // What a pruned tool result is cut down to.
@@ -110,8 +112,8 @@ struct Compaction {
   // prune saved. The task itself is never a tool result and so is never pruned.
   int protect_leading_messages = 4;
 
-  std::int64_t trigger_tokens(std::int64_t context_tokens) const {
-    return static_cast<std::int64_t>(static_cast<double>(context_tokens) * threshold);
+  std::int64_t trigger(std::int64_t context_tokens) const {
+    return trigger_tokens > 0 ? trigger_tokens : context_tokens / 2;
   }
 };
 
@@ -308,7 +310,7 @@ std::expected<Config, ConfigError> load_config(
 
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_ONLY_SERIALIZE(ModelEndpoint, id, base_url, wire_model_id,
                                                   api_key_env, headers, params, context_tokens);
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_ONLY_SERIALIZE(Compaction, threshold, tool_output_max_chars,
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_ONLY_SERIALIZE(Compaction, trigger_tokens, tool_output_max_chars,
                                                   protect_recent_messages,
                                                   protect_leading_messages);
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_ONLY_SERIALIZE(ContextProvider, exec, env, max_output_bytes,

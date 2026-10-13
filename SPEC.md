@@ -239,7 +239,7 @@ so a provider counting its own way should aim a few percent under.
 
 ```json
 "compaction": {
-  "threshold": 0.75,
+  "trigger_tokens": 100000,
   "tool_output_max_chars": 2000,
   "protect_recent_messages": 8,
   "protect_leading_messages": 4,
@@ -248,8 +248,13 @@ so a provider counting its own way should aim a few percent under.
 }
 ```
 
-**With a `compactor_role`, compaction summarizes rather than truncates.** That is
-the difference between compression and retention: truncation cuts by position, so
+**When a request reaches `trigger_tokens`, compaction summarizes the oldest work.**
+The trigger is a token count, not a share of the window: a window of a million
+tokens says nothing about how much context a turn should carry, and every token on
+the request is paid for and waited on, every turn. Unset, it is half the window. It
+must be below `context_tokens`.
+
+Summarizing rather than truncating is the difference between compression and retention: truncation cuts by position, so
 a query returning two hundred rows keeps the first fifty regardless of which one
 mattered. The model has already read those results and acted on them — it knows
 which facts survived contact. A summary keeps what was *learned*, not what was
@@ -258,7 +263,7 @@ received.
 `target_compaction_rate` is the share of the transcript one compaction folds into
 a summary. A rate rather than a target utilization: it does not depend on window
 size, and it bounds the scope of a single compaction, so one expensive call buys
-predictable room instead of leaving the run oscillating at the threshold.
+predictable room instead of leaving the run oscillating at the trigger.
 
 What survives, and why:
 
@@ -278,14 +283,22 @@ The summary is marked, so a later compaction folds an earlier one in rather than
 stacking them, and it is re-injected with provenance — telling the model another
 model produced it — so it is not read as an instruction.
 
-`compactor_role` absent means truncation only. The intelligent tier is opt-in,
-because what is worth keeping is the consumer's knowledge and not the harness's.
+The summary is written by the run's own model. `compactor_role` names the
+instruction it is given, a role in the prompt library; without one the harness
+uses a generic instruction that asks for the facts, numbers, identifiers,
+decisions, work in progress, open questions and next step. A consumer knows better
+what is worth keeping, and says so with its own role.
 
-When a request's prompt reaches `threshold` of the model's `context_tokens`, the
-oldest tool results are truncated. Tool output dominates a long run — two hundred
-query results dwarf any prompt — so cutting them buys the most room for the least
-loss, and the most recent messages are left intact because the model needs its
-working state more than the twentieth result from an hour ago.
+While the request is still over the trigger, another pass folds the newest summary
+and more of the work into one summary, up to three passes. A span holding nothing
+but the last summary is not summarized again.
+
+Truncation is the fallback, for what summarizing could not reach or when the
+summary call failed: the oldest tool results are cut down to
+`tool_output_max_chars`. Tool output dominates a long run — two hundred query
+results dwarf any prompt — so cutting them buys the most room for the least loss,
+and the most recent messages are left intact because the model needs its working
+state more than the twentieth result from an hour ago.
 
 Both ends are protected. The tail because the model needs its immediate working
 state; the opening because the first tool results usually establish the working
@@ -302,9 +315,12 @@ the window, the run stops as `context_exhausted` rather than sending a request t
 can only fail.
 
 The token count is the harness's: it tokenizes the request it is about to send
-(message contents, tool calls, tool schemas) with an in-process cl100k BPE.
-`context_tokens` is interpreted in those units. The provider's `usage` is recorded
-on the transcript and is not consulted.
+(message contents, tool calls, tool schemas) with an in-process cl100k BPE, then
+scales it by the provider's own count. After each turn the harness compares the
+`prompt_tokens` the provider reported with its count of that request, and uses the
+ratio from then on, so the trigger is in the model's tokens: the ones that are
+paid for. A ratio outside 0.5–2 is a provider that does not report usage, not a
+different tokenizer, and is ignored.
 
 ### `retry`
 
@@ -399,10 +415,8 @@ request body. That is where anything provider-specific goes — a beta header,
 `reasoning_effort`, `temperature` — so the harness needs no field per vendor and
 no top-level `effort` or `betas`.
 
-`context_tokens` is the window compaction measures against; windows vary by an order
-of magnitude between models. The harness counts the request in
-its own tokenizer's units; a consumer whose endpoint disagrees sets a lower
-window or threshold.
+`context_tokens` is the model's window: compaction's trigger must sit below it, and a
+request still past it with nothing left to cut stops the run as `context_exhausted`.
 
 `input_price_per_mtok`, `output_price_per_mtok` and the optional
 `cached_input_price_per_mtok` are dollars per million tokens. A prompt-cache hit

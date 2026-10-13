@@ -769,6 +769,29 @@ void a_context_budget_must_fit_the_model() {
                 "a budget the size of the window leaves no room to work");
 }
 
+void the_compaction_trigger_is_tokens_below_the_window() {
+  const auto load = [](const std::string& name, const std::string& compaction) {
+    return load_config_in_home(write_variant(
+        name, std::string(R"({"model":{"id":"m","base_url":"http://x/v1","wire_model_id":"w",)") +
+                  R"("api_key_env":"HARNESS_TEST_KEY","context_tokens":1000},"agent_role":"test",)" +
+                  R"("budget":{"tokens":100,"wall_clock_seconds":10,"max_turns":2},"compaction":)" +
+                  compaction +
+                  R"(,"tools":[{"name":"finish_task_and_quit","description":"d","ends_loop":true},)"
+                  R"({"name":"sleep","description":"d"}]})"));
+  };
+  const auto ok = load("trigger_ok", R"({"trigger_tokens":400})");
+  check::expect(ok.has_value(), "a trigger below the window loads");
+  if (ok) check::expect_eq(ok->compaction.trigger(1000), std::int64_t{400}, "and is used as is");
+  check::expect(!load("trigger_at_window", R"({"trigger_tokens":1000})").has_value(),
+                "a trigger at the window could never fire before the request fails");
+  check::expect(!load("trigger_negative", R"({"trigger_tokens":-1})").has_value(),
+                "a negative trigger is refused");
+  check::expect(!load("old_threshold", R"({"threshold":0.5})").has_value(),
+                "the old fractional threshold is refused, not silently ignored");
+  Compaction unset;
+  check::expect_eq(unset.trigger(1000), std::int64_t{500}, "unset means half the window");
+}
+
 int main() {
   // A config may only declare environment variables that actually resolve, so
   // these stand in for what a scheduler would set before spawning the harness.
@@ -802,5 +825,6 @@ int main() {
   an_agent_id_names_a_home_inside_the_harness_home();
   a_subagent_cannot_have_a_home();
   a_context_budget_must_fit_the_model();
+  the_compaction_trigger_is_tokens_below_the_window();
   return check::report("config");
 }

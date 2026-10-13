@@ -640,13 +640,17 @@ std::expected<Config, ConfigError> load_config_within(
   if (document.contains("compaction")) {
     const auto& entry = document["compaction"];
     if (!entry.is_object()) return fail("compaction must be an object");
-    static const std::set<std::string> kKeys{"threshold", "tool_output_max_chars",
+    if (entry.contains("threshold")) {
+      return fail("compaction.threshold is gone: set compaction.trigger_tokens, the prompt size "
+                  "in tokens at which compaction starts");
+    }
+    static const std::set<std::string> kKeys{"trigger_tokens", "tool_output_max_chars",
                                              "protect_recent_messages",
                                              "protect_leading_messages",
                                              "target_compaction_rate", "compactor_role"};
     if (const auto problem = unknown_key(entry, kKeys, "compaction")) return fail(*problem);
 
-    config.compaction.threshold = entry.value("threshold", 0.75);
+    config.compaction.trigger_tokens = entry.value("trigger_tokens", std::int64_t{0});
     config.compaction.tool_output_max_chars =
         entry.value("tool_output_max_chars", std::size_t{2000});
     config.compaction.protect_recent_messages = entry.value("protect_recent_messages", 8);
@@ -664,8 +668,13 @@ std::expected<Config, ConfigError> load_config_within(
                   config.compaction.compactor_role + "'");
     }
 
-    if (config.compaction.threshold <= 0.0 || config.compaction.threshold > 1.0) {
-      return fail("compaction.threshold must be between 0 and 1");
+    if (config.compaction.trigger_tokens < 0) {
+      return fail("compaction.trigger_tokens cannot be negative");
+    }
+    if (config.compaction.trigger_tokens >= config.model.context_tokens) {
+      return fail("compaction.trigger_tokens (" + std::to_string(config.compaction.trigger_tokens) +
+                  ") must be below the model's context_tokens (" +
+                  std::to_string(config.model.context_tokens) + ")");
     }
     if (config.compaction.tool_output_max_chars == 0) {
       return fail("compaction.tool_output_max_chars must be positive");

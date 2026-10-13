@@ -68,7 +68,7 @@ void oldest_middle_tool_result_is_cut() {
       msg("tool", long_text(80), "new"),
   };
   Compaction compaction;
-  compaction.threshold = 0.01;
+  compaction.trigger_tokens = 1;
   compaction.tool_output_max_chars = 40;
   compaction.protect_leading_messages = 2;
   compaction.protect_recent_messages = 2;
@@ -89,7 +89,7 @@ void oldest_middle_tool_result_is_cut() {
 void a_cut_message_is_not_cut_again() {
   std::vector<ChatMessage> messages = {msg("tool", long_text(80), "t1")};
   Compaction compaction;
-  compaction.threshold = 0.5;
+  compaction.trigger_tokens = 40;
   compaction.tool_output_max_chars = 30;
   compaction.protect_leading_messages = 0;
   compaction.protect_recent_messages = 0;
@@ -112,7 +112,7 @@ void exhausted_when_nothing_left_to_cut_past_the_window() {
       msg("tool", std::string("also short") + std::string(kTruncationMarker), "t2"),
   };
   Compaction compaction;
-  compaction.threshold = 0.5;
+  compaction.trigger_tokens = 2;
   compaction.tool_output_max_chars = 20;
   compaction.protect_leading_messages = 0;
   compaction.protect_recent_messages = 0;
@@ -123,13 +123,13 @@ void exhausted_when_nothing_left_to_cut_past_the_window() {
   check::expect(result.cuts.empty(), "no further cuts");
 }
 
-void over_threshold_but_under_window_still_sends() {
+void over_trigger_but_under_window_still_sends() {
   std::vector<ChatMessage> messages = {
       msg("user", "task"),
       msg("tool", std::string("short") + std::string(kTruncationMarker), "t1"),
   };
   Compaction compaction;
-  compaction.threshold = 0.01;
+  compaction.trigger_tokens = 1;
   compaction.tool_output_max_chars = 10;
   compaction.protect_leading_messages = 0;
   compaction.protect_recent_messages = 0;
@@ -138,7 +138,7 @@ void over_threshold_but_under_window_still_sends() {
   check::expect(tokens > 2, "there are some tokens");
   const auto result = compact_transcript(messages, nlohmann::json::array(), compaction, tokens + 50);
   check::expect(result.outcome == CompactOutcome::send,
-                "over threshold, under window, nothing to cut: send");
+                "over the trigger, under window, nothing to cut: send");
 }
 
 void leading_and_recent_windows_are_left_intact() {
@@ -148,7 +148,7 @@ void leading_and_recent_windows_are_left_intact() {
       msg("tool", long_text(40), "tail"),
   };
   Compaction compaction;
-  compaction.threshold = 0.01;
+  compaction.trigger_tokens = 1;
   compaction.tool_output_max_chars = 25;
   compaction.protect_leading_messages = 1;
   compaction.protect_recent_messages = 1;
@@ -287,13 +287,34 @@ void the_request_carries_the_material_not_the_instruction() {
                 "but no instruction: that is the consumer's role prompt, not ours");
 }
 
+void the_provider_scale_moves_the_trigger() {
+  const std::vector<ChatMessage> base = {
+      msg("system", "sys"), msg("user", "task"), msg("assistant", "go"),
+      msg("tool", long_text(80), "t1"), msg("assistant", "again"), msg("tool", "short", "t2")};
+  Compaction compaction;
+  compaction.tool_output_max_chars = 40;
+  compaction.protect_leading_messages = 0;
+  compaction.protect_recent_messages = 1;
+  const std::int64_t counted = prompt_tokens(base, nlohmann::json::array());
+  compaction.trigger_tokens = counted * 3 / 2;
+
+  std::vector<ChatMessage> ours = base;
+  check::expect(compact_transcript(ours, nlohmann::json::array(), compaction, counted * 10).cuts.empty(),
+                "under the trigger by our own count: nothing cut");
+  std::vector<ChatMessage> theirs = base;
+  check::expect(!compact_transcript(theirs, nlohmann::json::array(), compaction, counted * 10, 2.0)
+                     .cuts.empty(),
+                "a provider counting twice as many tokens is over it, and gets cut");
+}
+
 int main() {
   cl100k_pins_known_strings();
   prompt_tokens_grows_with_a_tool_result_and_includes_schemas();
   oldest_middle_tool_result_is_cut();
   a_cut_message_is_not_cut_again();
   exhausted_when_nothing_left_to_cut_past_the_window();
-  over_threshold_but_under_window_still_sends();
+  over_trigger_but_under_window_still_sends();
+  the_provider_scale_moves_the_trigger();
   leading_and_recent_windows_are_left_intact();
   turns_group_an_assistant_with_its_results();
   the_cut_covers_about_the_requested_share();

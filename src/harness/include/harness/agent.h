@@ -104,6 +104,8 @@ class Agent {
   bool halt_if_over_budget();
   bool compact_if_needed(const nlohmann::json& tools);
   bool summarize_span(const nlohmann::json& tools, std::size_t cut);
+  std::int64_t measured_tokens(const nlohmann::json& tools) const;
+  void calibrate(std::int64_t counted, const ChatResponse& response);
   void collect_finished_tools();
   void dispatch_tools(const std::vector<ToolCall>& calls);
   void start_subagent(InFlightTool& tool, const ToolSpec& spec, const ToolCall& call);
@@ -143,6 +145,11 @@ class Agent {
   // the same transcript to try again.
   double spent_usd_ = 0.0;
   int retry_attempt_ = 0;
+
+  // Provider tokens per token we count. Our tokenizer is cl100k, the model's is
+  // its own, and the trigger is in the model's tokens: it is what is paid for.
+  double token_scale_ = 1.0;
+  static constexpr int kMaxSummaryPasses = 3;
 
   static constexpr int kMaxIdenticalTurns = 6;
   std::string last_calls_;
