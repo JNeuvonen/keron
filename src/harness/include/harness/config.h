@@ -98,10 +98,6 @@ struct Compaction {
   // keeping is the consumer's knowledge and not the harness's.
   std::string compactor_role;
 
-  // Which declared endpoint writes it. Empty uses the run's own chain;
-  // summarizing a hundred thousand tokens on the expensive model is waste.
-  std::string compactor_model;
-
   // What a pruned tool result is cut down to.
   std::size_t tool_output_max_chars = 2000;
 
@@ -211,8 +207,10 @@ struct Budget {
 };
 
 struct Config {
-  // Tried in order: the first is preferred, the rest are what a run falls back to.
-  std::vector<ModelEndpoint> models;
+  // The one endpoint every call goes to: turns, subagents' own specs aside, and
+  // compaction summaries. There is no fallback: a run that silently moved to
+  // another model would change its price and behavior without anyone seeing.
+  ModelEndpoint model;
 
   // Everything for one installation: prompts, runs, and the directory tools work
   // in. From HARNESS_HOME, else ~/.harness. Never a config field — a config gets
@@ -263,9 +261,6 @@ struct Config {
   std::filesystem::path base_dir;  // directory holding the config file
 
   const ToolSpec* find_tool(std::string_view name) const;
-  const ModelEndpoint* primary_model() const {
-    return models.empty() ? nullptr : &models.front();
-  }
 
   // Whether any declared tool can end the run.
   bool has_terminating_tool() const;
@@ -330,7 +325,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_ONLY_SERIALIZE(Budget, tokens, wall_clock_sec
                                                   usd);
 
 inline void to_json(nlohmann::json& j, const Config& config) {
-  j = {{"models", config.models},
+  j = {{"model", config.model},
        {"home", config.home.string()},
        {"agent_role", config.agent_role},
        {"role_prompt", config.role_prompt},

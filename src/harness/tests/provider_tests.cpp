@@ -147,9 +147,9 @@ void a_malformed_response_is_an_error_not_a_crash() {
   }
 }
 
-// End to end against a real socket, so the request shape and the fallback chain
-// are exercised rather than described.
-void the_chain_falls_through_to_the_next_endpoint() {
+// End to end against a real socket, so the request shape is exercised rather than
+// described.
+void a_call_reaches_the_one_model() {
   httplib::Server server;
   std::string seen_body;
   std::string seen_auth;
@@ -165,13 +165,6 @@ void the_chain_falls_through_to_the_next_endpoint() {
   std::thread serving([&] { server.listen_after_bind(); });
 
   Config config = load();
-  ModelEndpoint dead;
-  dead.id = "dead";
-  dead.base_url = "http://127.0.0.1:1";  // nothing listens here
-  dead.wire_model_id = "dead-model";
-  dead.api_key_env = "HARNESS_TEST_KEY";
-  dead.context_tokens = 1000;
-
   ModelEndpoint live;
   live.id = "live";
   live.base_url = "http://127.0.0.1:" + std::to_string(port) + "/v1";
@@ -179,8 +172,8 @@ void the_chain_falls_through_to_the_next_endpoint() {
   live.api_key_env = "HARNESS_TEST_KEY";
   live.context_tokens = 1000;
 
-  config.models = {dead, live};
-  config.retry.attempts = 1;  // this case is about the chain, not about retrying
+  config.model = live;
+  config.retry.attempts = 1;
   const Provider provider{config};
   const auto response = provider.chat({ChatMessage{"user", "ping", {}, {}, {}}},
                                       nlohmann::json::array());
@@ -188,11 +181,11 @@ void the_chain_falls_through_to_the_next_endpoint() {
   server.stop();
   serving.join();
 
-  check::expect(response.has_value(), "the second endpoint answered after the first refused");
+  check::expect(response.has_value(), "the model answered");
   if (response) {
     check::expect_eq(response->message.content, std::string("pong"), "content");
     check::expect_eq(response->model_id, std::string("live"),
-                     "and the transcript records which endpoint answered");
+                     "and the transcript records which model answered");
     check::expect_eq(response->input_tokens, std::int64_t{7}, "usage");
   }
   check::expect(seen_auth.find("Bearer") != std::string::npos,
@@ -200,7 +193,7 @@ void the_chain_falls_through_to_the_next_endpoint() {
   check::expect(seen_body.find("live-model") != std::string::npos, "as was the wire model name");
 }
 
-void every_endpoint_failing_reports_the_last_one() {
+void a_dead_endpoint_is_an_error_naming_it() {
   Config config = load();
   ModelEndpoint dead;
   dead.id = "only";
@@ -208,7 +201,7 @@ void every_endpoint_failing_reports_the_last_one() {
   dead.wire_model_id = "m";
   dead.api_key_env = "HARNESS_TEST_KEY";
   dead.context_tokens = 1000;
-  config.models = {dead};
+  config.model = dead;
   config.retry.attempts = 1;
 
   const auto response = Provider{config}.chat({ChatMessage{"user", "x", {}, {}, {}}},
@@ -307,30 +300,11 @@ Config retry_config(int port, int attempts) {
   endpoint.wire_model_id = "m";
   endpoint.api_key_env = "HARNESS_TEST_KEY";
   endpoint.context_tokens = 10000;
-  config.models = {endpoint};
+  config.model = endpoint;
   config.retry.attempts = attempts;
   config.retry.base_delay_ms = 1;
   config.retry.max_delay_ms = 2;
   return config;
-}
-
-// One pass, so a busy endpoint reaches the sibling immediately rather than
-// sleeping first — the list is a preference order, not a single choice.
-void a_busy_endpoint_falls_through_to_its_sibling() {
-  FlakyEndpoint busy({429, 429, 429});
-  FlakyEndpoint healthy({200});
-
-  Config config = retry_config(busy.port, 3);
-  ModelEndpoint second = config.models.front();
-  second.id = "healthy";
-  second.base_url = "http://127.0.0.1:" + std::to_string(healthy.port) + "/v1";
-  config.models.push_back(second);
-
-  const auto response = Provider{config}.chat({ChatMessage{"user", "hi", {}, {}, {}}},
-                                              nlohmann::json::array());
-  check::expect(response.has_value(), "the sibling answered");
-  if (response) check::expect_eq(response->model_id, std::string("healthy"), "naming which one");
-  check::expect_eq(busy.seen.load(), 1, "and the busy one was asked once, not retried here");
 }
 
 void a_rate_limit_reports_retry_after() {
@@ -359,11 +333,10 @@ int main() {
   the_harness_offers_only_declared_tools();
   a_response_parses_into_tool_calls_and_usage();
   a_malformed_response_is_an_error_not_a_crash();
-  the_chain_falls_through_to_the_next_endpoint();
-  every_endpoint_failing_reports_the_last_one();
+  a_call_reaches_the_one_model();
+  a_dead_endpoint_is_an_error_naming_it();
   only_transient_failures_are_retried();
   the_delay_grows_stays_bounded_and_is_jittered();
-  a_busy_endpoint_falls_through_to_its_sibling();
   a_rate_limit_reports_retry_after();
   return check::report("provider");
 }

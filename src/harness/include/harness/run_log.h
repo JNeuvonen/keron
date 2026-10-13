@@ -35,7 +35,7 @@ class RunLog {
   const std::filesystem::path& run_dir() const { return run_dir_; }
 
   bool header(const std::string& role, const nlohmann::json& tools,
-              const std::vector<std::string>& model_ids);
+              const std::string& model_id);
   bool message(const ChatMessage& message);
   bool compact(std::string_view tool_call_id, std::size_t chars_before, std::size_t chars_after);
 

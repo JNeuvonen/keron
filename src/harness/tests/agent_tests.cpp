@@ -149,7 +149,7 @@ struct ScriptedModel {
   }
 
   void point(Config& config) const {
-    config.models[0].base_url = "http://127.0.0.1:" + std::to_string(port) + "/v1";
+    config.model.base_url = "http://127.0.0.1:" + std::to_string(port) + "/v1";
   }
 };
 
@@ -270,7 +270,7 @@ void the_prefix_reconstructs_what_the_model_would_see() {
   }
   check::expect(found_turn, "a turn marks what had been sent");
 
-  const ModelEndpoint* model = config.primary_model();
+  const ModelEndpoint* model = &config.model;
   check::expect(model != nullptr, "the fixture has a model");
   if (model == nullptr) return;
 
@@ -485,7 +485,7 @@ void a_large_tool_result_is_truncated_on_the_next_request() {
   config.compaction.tool_output_max_chars = 80;
   config.compaction.protect_leading_messages = 0;
   config.compaction.protect_recent_messages = 0;
-  config.models[0].context_tokens = 8000;
+  config.model.context_tokens = 8000;
   for (ToolSpec& tool : config.tools) {
     if (tool.name == "big") tool.max_output_bytes = 500000;
   }
@@ -556,7 +556,7 @@ Config agent_config(int port) {
   endpoint.wire_model_id = "m";
   endpoint.api_key_env = "HARNESS_TEST_KEY";
   endpoint.context_tokens = 100000;
-  config.models = {endpoint};
+  config.model = endpoint;
   return config;
 }
 
@@ -741,8 +741,8 @@ void the_dollar_budget_stops_the_run() {
                        text_reply("still going")});
   Config config = load_into_temp_home();
   model.point(config);
-  config.models.front().input_price_per_mtok = 1000000.0;  // a dollar per input token
-  config.models.front().priced = true;
+  config.model.input_price_per_mtok = 1000000.0;  // a dollar per input token
+  config.model.priced = true;
   config.budget.usd = 2.0;
   config.budget.max_turns = 50;
 
@@ -805,13 +805,13 @@ Config load_parent_with_helper(const ScriptedModel& model) {
       R"({"name":"sleep","description":"pause"},)"
       R"({"name":"finish_task_and_quit","description":"answer","ends_loop":true})";
   const auto child = directory / "helper_spec.json";
-  std::ofstream(child) << R"({"models":[)" << endpoint
-                       << R"(],"agent_role":"test","max_turns":5,)"
+  std::ofstream(child) << R"({"model":)" << endpoint
+                       << R"(,"agent_role":"test","max_turns":5,)"
                        << R"("budget":{"tokens":1000,"wall_clock_seconds":10},"tools":[)"
                        << primitives << "]}";
   const auto parent = directory / "parent_spec.json";
-  std::ofstream(parent) << R"({"models":[)" << endpoint
-                        << R"(],"agent_role":"test","max_turns":5,)"
+  std::ofstream(parent) << R"({"model":)" << endpoint
+                        << R"(,"agent_role":"test","max_turns":5,)"
                         << R"("budget":{"tokens":1000,"wall_clock_seconds":10},"tools":[)"
                         << R"({"name":"ask_helper","description":"ask","agent":")"
                         << child.string() << R"("},)" << primitives << "]}";
@@ -891,7 +891,7 @@ void cached_input_is_priced_as_a_cache_hit() {
       R"("usage":{"prompt_tokens":1000000,"completion_tokens":1000000,"prompt_tokens_details":{"cached_tokens":800000}}})")});
   Config config = load_into_temp_home();
   model.point(config);
-  ModelEndpoint& endpoint = config.models.front();
+  ModelEndpoint& endpoint = config.model;
   endpoint.input_price_per_mtok = 0.30;
   endpoint.cached_input_price_per_mtok = 0.06;
   endpoint.output_price_per_mtok = 1.20;

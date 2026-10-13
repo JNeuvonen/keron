@@ -488,7 +488,7 @@ std::expected<Config, ConfigError> load_config_within(
   if (!document.is_object()) return fail("config must be a JSON object");
 
   static const std::set<std::string> kTopLevel{
-      "models", "agent_role", "agent_id",
+      "model", "agent_role", "agent_id",
       "context", "compaction", "retry", "executables", "env", "budget", "max_turns",
       "tools", "logging"};
   if (const auto problem = unknown_key(document, kTopLevel, "config")) return fail(*problem);
@@ -590,17 +590,14 @@ std::expected<Config, ConfigError> load_config_within(
   }
   if (document["tools"].empty()) return fail("at least one tool is required");
 
-  if (!document.contains("models") || !document["models"].is_array()) {
-    return fail("models must be an array of endpoints, most preferred first");
+  if (!document.contains("model") || !document["model"].is_object()) {
+    return fail("model must be one endpoint object; there is no fallback list");
   }
-  if (document["models"].empty()) return fail("models needs at least one endpoint");
-  std::set<std::string> model_ids;
-  for (const auto& entry : document["models"]) {
-    auto model = parse_model(entry);
+  {
+    auto model = parse_model(document["model"]);
     if (!model) return fail(model.error());
     if (const auto problem = validate_model(*model, config)) return fail(*problem);
-    if (!model_ids.insert(model->id).second) return fail("models repeats id '" + model->id + "'");
-    config.models.push_back(std::move(*model));
+    config.model = std::move(*model);
   }
 
   auto executables = parse_executables(document, config.home);
@@ -646,8 +643,7 @@ std::expected<Config, ConfigError> load_config_within(
     static const std::set<std::string> kKeys{"threshold", "tool_output_max_chars",
                                              "protect_recent_messages",
                                              "protect_leading_messages",
-                                             "target_compaction_rate", "compactor_role",
-                                             "compactor_model"};
+                                             "target_compaction_rate", "compactor_role"};
     if (const auto problem = unknown_key(entry, kKeys, "compaction")) return fail(*problem);
 
     config.compaction.threshold = entry.value("threshold", 0.75);
@@ -657,7 +653,6 @@ std::expected<Config, ConfigError> load_config_within(
     config.compaction.protect_leading_messages = entry.value("protect_leading_messages", 4);
     config.compaction.target_compaction_rate = entry.value("target_compaction_rate", 0.5);
     config.compaction.compactor_role = entry.value("compactor_role", "");
-    config.compaction.compactor_model = entry.value("compactor_model", "");
 
     if (config.compaction.target_compaction_rate <= 0.0 ||
         config.compaction.target_compaction_rate > 1.0) {
@@ -667,17 +662,6 @@ std::expected<Config, ConfigError> load_config_within(
         config.prompt_path(config.compaction.compactor_role + ".md").empty()) {
       return fail("compaction.compactor_role names no role in the prompt library: '" +
                   config.compaction.compactor_role + "'");
-    }
-    if (!config.compaction.compactor_model.empty()) {
-      const bool declared =
-          std::any_of(config.models.begin(), config.models.end(),
-                      [&](const ModelEndpoint& m) {
-                        return m.id == config.compaction.compactor_model;
-                      });
-      if (!declared) {
-        return fail("compaction.compactor_model names no declared model: '" +
-                    config.compaction.compactor_model + "'");
-      }
     }
 
     if (config.compaction.threshold <= 0.0 || config.compaction.threshold > 1.0) {
@@ -726,11 +710,9 @@ std::expected<Config, ConfigError> load_config_within(
     if (entry.contains("max_tokens") && config.context.max_tokens <= 0) {
       return fail("context.max_tokens must be positive");
     }
-    for (const ModelEndpoint& model : config.models) {
-      if (config.context.max_tokens >= model.context_tokens && model.context_tokens > 0) {
-        return fail("context.max_tokens leaves no room in model '" + model.id + "' (" +
-                    std::to_string(model.context_tokens) + " context tokens)");
-      }
+    if (config.context.max_tokens >= config.model.context_tokens && config.model.context_tokens > 0) {
+      return fail("context.max_tokens leaves no room in model '" + config.model.id + "' (" +
+                  std::to_string(config.model.context_tokens) + " context tokens)");
     }
 
     if (const auto problem = expand_exec_paths(config.context.exec, config.home, "context")) {
@@ -748,12 +730,10 @@ std::expected<Config, ConfigError> load_config_within(
   }
 
   if (config.budget.usd > 0.0) {
-    for (const ModelEndpoint& model : config.models) {
-      if (!model.priced) {
-        return fail("budget.usd is set but model '" + model.id +
-                    "' declares no price; a dollar ceiling cannot be enforced against an "
-                    "endpoint whose cost is unknown (declare 0 if it is free)");
-      }
+    if (!config.model.priced) {
+      return fail("budget.usd is set but model '" + config.model.id +
+                  "' declares no price; a dollar ceiling cannot be enforced against an "
+                  "endpoint whose cost is unknown (declare 0 if it is free)");
     }
   }
 

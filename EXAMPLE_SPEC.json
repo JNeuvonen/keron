@@ -1,30 +1,19 @@
 {
-  "models": [
-    {
-      "id": "opus",
-      "base_url": "https://api.anthropic.com/v1",
-      "wire_model_id": "claude-opus-5",
-      "api_key_env": "ANTHROPIC_API_KEY",
-      "headers": {
-        "anthropic-beta": "compact-2026-01-12"
-      },
-      "params": {
-        "reasoning_effort": "high"
-      },
-      "context_tokens": 1000000,
-      "input_price_per_mtok": 5.0,
-      "output_price_per_mtok": 25.0
+  "model": {
+    "id": "opus",
+    "base_url": "https://api.anthropic.com/v1",
+    "wire_model_id": "claude-opus-5",
+    "api_key_env": "ANTHROPIC_API_KEY",
+    "headers": {
+      "anthropic-beta": "compact-2026-01-12"
     },
-    {
-      "id": "local",
-      "base_url": "http://localhost:8000/v1",
-      "wire_model_id": "qwen3-coder",
-      "api_key_env": "LOCAL_LLM_KEY",
-      "context_tokens": 200000,
-      "input_price_per_mtok": 0.0,
-      "output_price_per_mtok": 0.0
-    }
-  ],
+    "params": {
+      "reasoning_effort": "high"
+    },
+    "context_tokens": 1000000,
+    "input_price_per_mtok": 5.0,
+    "output_price_per_mtok": 25.0
+  },
   "agent_role": "bookkeeper",
   "agent_id": "bookkeeper-2345678-0",
   "context": {

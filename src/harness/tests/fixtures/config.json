@@ -1,13 +1,11 @@
 {
-  "models": [
-    {
-      "id": "test",
-      "base_url": "http://localhost:1/v1",
-      "wire_model_id": "test-model",
-      "api_key_env": "HARNESS_TEST_KEY",
-      "context_tokens": 200000
-    }
-  ],
+  "model": {
+    "id": "test",
+    "base_url": "http://localhost:1/v1",
+    "wire_model_id": "test-model",
+    "api_key_env": "HARNESS_TEST_KEY",
+    "context_tokens": 200000
+  },
   "agent_role": "test",
   "env": {
     "RUN_PARAMETER": "from-the-config"

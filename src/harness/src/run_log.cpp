@@ -70,12 +70,12 @@ void RunLog::write_pending() {
 }
 
 bool RunLog::header(const std::string& role, const nlohmann::json& tools,
-                    const std::vector<std::string>& model_ids) {
+                    const std::string& model_id) {
   nlohmann::json record;
   record["type"] = "header";
   record["role"] = role;
   record["tools"] = tools;
-  record["models"] = model_ids;
+  record["model"] = model_id;
   return append(record);
 }
 

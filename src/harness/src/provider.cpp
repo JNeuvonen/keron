@@ -193,28 +193,12 @@ int retry_delay_ms(int attempt, int retry_after_seconds, const Retry& retry) {
   return std::uniform_int_distribution<int>(0, delay)(rng);
 }
 
-std::expected<ChatResponse, ProviderError> Provider::chat_with(
-    const std::string& model_id, const std::vector<ChatMessage>& messages,
-    const nlohmann::json& tools) const {
-  if (model_id.empty()) return chat(messages, tools);
-  for (const ModelEndpoint& model : config_.models) {
-    if (model.id == model_id) return chat_endpoint(model, messages, tools);
-  }
-  return std::unexpected(ProviderError{"no such model: " + model_id, model_id, 0});
-}
-
-// One pass over the chain, first success wins. Retrying is the agent's business:
-// a provider that sleeps holds a pool worker and freezes the agent's subtree,
-// and a call asleep is invisible to the run's wall-clock budget.
+// One call to the one model. Retrying is the agent's business: a provider that
+// sleeps holds a pool worker and freezes the agent's subtree, and a call asleep is
+// invisible to the run's wall-clock budget.
 std::expected<ChatResponse, ProviderError> Provider::chat(const std::vector<ChatMessage>& messages,
                                                           const nlohmann::json& tools) const {
-  ProviderError last{"no models configured", {}, 0};
-  for (const ModelEndpoint& model : config_.models) {
-    auto response = chat_endpoint(model, messages, tools);
-    if (response) return response;
-    last = response.error();
-  }
-  return std::unexpected(last);
+  return chat_endpoint(config_.model, messages, tools);
 }
 
 

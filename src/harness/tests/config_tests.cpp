@@ -45,7 +45,7 @@ std::string required_tools() {
 }
 
 std::string config_json(const std::string& tools, const std::string& extra = "") {
-  return std::string("{\"models\":[" + std::string(kTestModel) + "],\"agent_role\":\"") +
+  return std::string("{\"model\":" + std::string(kTestModel) + ",\"agent_role\":\"") +
          "test" +
          "\",\"executables\":{\"python\":\"" + PYTHON_PATH +
          "\"},\"max_turns\":5,\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10}" +
@@ -69,9 +69,9 @@ void the_fixture_config_loads() {
     check::expect(false, "error: " + config.error().message);
     return;
   }
-  check::expect(config->primary_model() != nullptr, "an endpoint resolved");
-  if (config->primary_model() != nullptr) {
-    check::expect_eq(config->primary_model()->wire_model_id, std::string("test-model"),
+  check::expect(true, "an endpoint resolved");
+  if (true) {
+    check::expect_eq(config->model.wire_model_id, std::string("test-model"),
                      "the wire id is what goes on the wire");
   }
   check::expect_eq(config->tools.size(), std::size_t{9}, "all tools parsed");
@@ -112,9 +112,9 @@ void a_broken_config_never_starts() {
     check::expect(!config.has_value(), because);
   };
 
-  rejects("no_models", "{\"agent_role\":\"x\"}", "models is required");
-  rejects("empty_models", "{\"models\":[],\"agent_role\":\"x\"}",
-          "an empty models list names nothing to run");
+  rejects("no_model", "{\"agent_role\":\"x\"}", "model is required");
+  rejects("a_model_list", "{\"models\":[],\"agent_role\":\"x\"}",
+          "a list of models is refused: there is no fallback");
   rejects("bad_json", "{ not json", "malformed JSON is rejected");
   rejects("no_tools", base_config(""), "a run with no tools is pointless");
   rejects("dup", script_tool("echo", "echo_tool.py").empty() ? "" :
@@ -136,7 +136,7 @@ void a_broken_config_never_starts() {
           base_config("{\"name\":\"a\",\"description\":\"d\",\"exec\":[\"/nope/missing\"]}"),
           "an exec target that is not executable is rejected");
   rejects("zero_budget",
-          std::string("{\"models\":[" + std::string(kTestModel) + "],\"agent_role\":\"") +
+          std::string("{\"model\":" + std::string(kTestModel) + ",\"agent_role\":\"") +
               "test" +
               "\",\"max_turns\":5,\"budget\":{\"tokens\":0,\"wall_clock_seconds\":10},\"tools\":[" +
               "{\"name\":\"a\",\"description\":\"d\"}]}",
@@ -147,7 +147,7 @@ void a_broken_config_never_starts() {
 void a_broken_interpreter_never_starts() {
   const auto missing = load_config_in_home(write_variant(
       "no_python",
-      std::string("{\"models\":[" + std::string(kTestModel) + "],\"agent_role\":\"") +
+      std::string("{\"model\":" + std::string(kTestModel) + ",\"agent_role\":\"") +
           "test" +
           "\",\"python\":\"/nonexistent/python\",\"max_turns\":5," +
           "\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},\"tools\":[" +
@@ -158,7 +158,7 @@ void a_broken_interpreter_never_starts() {
   // succeeds by accident, so use something that will not.
   const auto not_python = load_config_in_home(write_variant(
       "false_python",
-      std::string("{\"models\":[" + std::string(kTestModel) + "],\"agent_role\":\"") +
+      std::string("{\"model\":" + std::string(kTestModel) + ",\"agent_role\":\"") +
           "test" +
           "\",\"python\":\"/bin/false\",\"max_turns\":5," +
           "\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},\"tools\":[" +
@@ -167,7 +167,7 @@ void a_broken_interpreter_never_starts() {
 
   const auto omitted = load_config_in_home(write_variant(
       "python_omitted",
-      std::string("{\"models\":[" + std::string(kTestModel) + "],\"agent_role\":\"") +
+      std::string("{\"model\":" + std::string(kTestModel) + ",\"agent_role\":\"") +
           "test" +
           "\",\"max_turns\":5,\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},\"tools\":[" +
           script_tool("a", "echo_tool.py") + "]}"));
@@ -176,7 +176,7 @@ void a_broken_interpreter_never_starts() {
   // A config with only signal tools needs no interpreter at all.
   const auto signals_only = load_config_in_home(write_variant(
       "signals_only",
-      std::string("{\"models\":[" + std::string(kTestModel) + "],\"agent_role\":\"") +
+      std::string("{\"model\":" + std::string(kTestModel) + ",\"agent_role\":\"") +
           "test" +
           "\",\"max_turns\":5,\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},\"tools\":[" +
           required_tools() + "]}"));
@@ -194,21 +194,18 @@ void the_shipped_example_spec_is_valid() {
     check::expect(false, "error: " + config.error().message);
     return;
   }
-  check::expect_eq(config->models.size(), std::size_t{2}, "two endpoints");
-  const ModelEndpoint& preferred = config->models.front();
-  check::expect_eq(preferred.id, std::string("opus"), "our name for it");
-  check::expect_eq(preferred.wire_model_id, std::string("claude-opus-5"), "its name on the wire");
-  check::expect(preferred.base_url.starts_with("https://"), "and where to reach it");
-  check::expect_eq(preferred.api_key_env, std::string("ANTHROPIC_API_KEY"),
+  const ModelEndpoint& model = config->model;
+  check::expect_eq(model.id, std::string("opus"), "our name for it");
+  check::expect_eq(model.wire_model_id, std::string("claude-opus-5"), "its name on the wire");
+  check::expect(model.base_url.starts_with("https://"), "and where to reach it");
+  check::expect_eq(model.api_key_env, std::string("ANTHROPIC_API_KEY"),
                    "the key is named, never inlined");
   // Vendor specifics live in headers and params, so the harness needs no field
   // per provider.
-  check::expect_eq(preferred.headers.at("anthropic-beta"), std::string("compact-2026-01-12"),
+  check::expect_eq(model.headers.at("anthropic-beta"), std::string("compact-2026-01-12"),
                    "a provider header rides along");
-  check::expect_eq(preferred.params.value("reasoning_effort", ""), std::string("high"),
+  check::expect_eq(model.params.value("reasoning_effort", ""), std::string("high"),
                    "and a provider parameter");
-  check::expect_eq(config->models.back().base_url, std::string("http://localhost:8000/v1"),
-                   "a local OpenAI-compatible server is just another endpoint");
   check::expect(config->budget.usd > 2.0, "usd budget parsed");
   check::expect(config->find_tool("postgres_query")->strict, "strict survives");
   check::expect(config->find_tool("fetch_document") != nullptr, "every tool is callable");
@@ -332,7 +329,7 @@ void an_unset_turn_cap_requires_a_terminating_tool() {
   const std::string prompt = "test";
   const auto with_terminator = load_config_in_home(write_variant(
       "no_cap_ok",
-      "{\"models\":[" + std::string(kTestModel) + "],\"agent_role\":\"" + prompt +
+      "{\"model\":" + std::string(kTestModel) + ",\"agent_role\":\"" + prompt +
           "\",\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},\"tools\":[" +
           required_tools() + "]}"));
   check::expect(with_terminator.has_value(), "no turn cap is fine when a tool can end the run");
@@ -343,7 +340,7 @@ void an_unset_turn_cap_requires_a_terminating_tool() {
 
   const auto without = load_config_in_home(write_variant(
       "no_cap_no_exit",
-      "{\"models\":[" + std::string(kTestModel) + "],\"agent_role\":\"" + prompt + "\",\"python\":\"" +
+      "{\"model\":" + std::string(kTestModel) + ",\"agent_role\":\"" + prompt + "\",\"python\":\"" +
           PYTHON_PATH +
           "\",\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},\"tools\":[" +
           script_tool("a", "echo_tool.py") + "]}"));
@@ -386,7 +383,7 @@ void executables_resolve_by_name_only() {
           base_config("{\"name\":\"a\",\"description\":\"d\",\"exec\":[\"ls\"]}"),
           "a real program on PATH still has to be declared");
   rejects("missing_executable",
-          std::string("{\"models\":[" + std::string(kTestModel) + "],\"agent_role\":\"") + prompt +
+          std::string("{\"model\":" + std::string(kTestModel) + ",\"agent_role\":\"") + prompt +
               "\",\"executables\":{\"python\":\"/nonexistent/python\"},\"max_turns\":5,"
               "\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},\"tools\":[" +
               script_tool("a", "echo_tool.py") + "]}",
@@ -394,7 +391,7 @@ void executables_resolve_by_name_only() {
   // Exists and is executable, but will not do what it is asked: this is the case
   // exists-and-executable cannot catch on its own.
   rejects("failing_check",
-          std::string("{\"models\":[" + std::string(kTestModel) + "],\"agent_role\":\"") + prompt +
+          std::string("{\"model\":" + std::string(kTestModel) + ",\"agent_role\":\"") + prompt +
               "\",\"executables\":{\"python\":{\"path\":\"/bin/false\","
               "\"check\":[\"-c\",\"pass\"]}},"
               "\"max_turns\":5,\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},"
@@ -404,7 +401,7 @@ void executables_resolve_by_name_only() {
   // Without a check, exists-and-executable is the whole bar.
   const auto no_check = load_config_in_home(write_variant(
       "no_check",
-      std::string("{\"models\":[" + std::string(kTestModel) + "],\"agent_role\":\"") + prompt +
+      std::string("{\"model\":" + std::string(kTestModel) + ",\"agent_role\":\"") + prompt +
           "\",\"executables\":{\"anything\":\"/bin/false\"},\"max_turns\":5,"
           "\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},"
           "\"tools\":[{\"name\":\"a\",\"description\":\"d\",\"exec\":[\"anything\"]}," +
@@ -413,7 +410,7 @@ void executables_resolve_by_name_only() {
 
   // The old surface is gone, and unknown-field rejection makes that loud.
   rejects("old_python_field",
-          std::string("{\"models\":[" + std::string(kTestModel) + "],\"agent_role\":\"") + prompt +
+          std::string("{\"model\":" + std::string(kTestModel) + ",\"agent_role\":\"") + prompt +
               "\",\"python\":\"" + PYTHON_PATH +
               "\",\"max_turns\":5,\"budget\":{\"tokens\":100,\"wall_clock_seconds\":10},"
               "\"tools\":[{\"name\":\"a\",\"description\":\"d\",\"ends_loop\":true}]}",
@@ -555,7 +552,7 @@ void prompts_are_contained_in_the_library() {
 
   const auto escaping = load_config_in_home(write_variant(
       "escaping_prompt",
-      std::string("{\"models\":[" + std::string(kTestModel) + "],\"agent_role\":\"") +
+      std::string("{\"model\":" + std::string(kTestModel) + ",\"agent_role\":\"") +
           fixtures().string() +
           // A file that genuinely exists one level up, so what rejects this is
           // containment rather than the file simply being missing.
@@ -615,8 +612,8 @@ void a_dollar_budget_needs_prices() {
       R"("input_price_per_mtok":0,"output_price_per_mtok":0})";
 
   rejects("usd_without_price",
-          std::string(R"({"models":[)") + unpriced +
-              R"(],"agent_role":"test","budget":{"tokens":100,"wall_clock_seconds":10,)"
+          std::string(R"({"model":)") + unpriced +
+              R"(,"agent_role":"test","budget":{"tokens":100,"wall_clock_seconds":10,)"
               R"("usd":1.0,"max_turns":2},"tools":[{"name":"finish_task_and_quit",)"
               R"("description":"d","ends_loop":true},{"name":"sleep","description":"d"}]})",
           "an unpriced endpoint under a dollar budget is rejected");
@@ -624,22 +621,22 @@ void a_dollar_budget_needs_prices() {
   // Zero is a declaration, not an omission: a self-hosted endpoint is free.
   const auto priced_free = load_config_in_home(write_variant(
       "usd_with_free_model",
-      std::string(R"({"models":[)") + free +
-          R"(],"agent_role":"test","budget":{"tokens":100,"wall_clock_seconds":10,)"
+      std::string(R"({"model":)") + free +
+          R"(,"agent_role":"test","budget":{"tokens":100,"wall_clock_seconds":10,)"
           R"("usd":1.0,"max_turns":2},"tools":[{"name":"finish_task_and_quit",)"
           R"("description":"d","ends_loop":true},{"name":"sleep","description":"d"}]})"));
   check::expect(priced_free.has_value(), "an endpoint declared free is accepted");
   if (priced_free) {
-    check::expect(priced_free->models.front().priced, "and is recorded as priced");
-    check::expect_eq(priced_free->models.front().cost_usd(1000000, 0, 1000000), 0.0,
+    check::expect(priced_free->model.priced, "and is recorded as priced");
+    check::expect_eq(priced_free->model.cost_usd(1000000, 0, 1000000), 0.0,
                      "costing nothing");
   }
 
   // No dollar budget, no requirement.
   const auto unpriced_ok = load_config_in_home(write_variant(
       "no_usd_budget",
-      std::string(R"({"models":[)") + unpriced +
-          R"(],"agent_role":"test","budget":{"tokens":100,"wall_clock_seconds":10,)"
+      std::string(R"({"model":)") + unpriced +
+          R"(,"agent_role":"test","budget":{"tokens":100,"wall_clock_seconds":10,)"
           R"("max_turns":2},"tools":[{"name":"finish_task_and_quit",)"
           R"("description":"d","ends_loop":true},{"name":"sleep","description":"d"}]})"));
   check::expect(unpriced_ok.has_value(), "without a dollar budget, prices are optional");

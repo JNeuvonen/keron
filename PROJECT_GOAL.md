@@ -17,7 +17,7 @@ Three things, and nothing compiled against us:
 
 | | |
 |---|---|
-| A **config file** | models, role, tools, budgets |
+| A **config file** | model, role, tools, budgets |
 | A **prompt library** | one file per role, in the harness home |
 | **Tool scripts** | any executable, any language, on the subprocess protocol |
 

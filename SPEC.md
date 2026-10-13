@@ -33,7 +33,7 @@ it does not need a machine-specific prefix. A relative path is rejected.
 
 | Field | Type | Required | Status | Notes |
 |---|---|---|---|---|
-| `models` | object[] | yes | live | Endpoints, tried in order. See below. |
+| `model` | object | yes | live | The one endpoint every call goes to. See below. |
 | `agent_role` | string | yes | live | A role held by the home's prompt library. |
 | `agent_id` | string | no | live | Makes this a persistent agent with a home of its own. See below. |
 | `context` | object | no | parsed | Fetches dynamic context at run start. See below. |
@@ -244,8 +244,7 @@ so a provider counting its own way should aim a few percent under.
   "protect_recent_messages": 8,
   "protect_leading_messages": 4,
   "target_compaction_rate": 0.5,
-  "compactor_role": "compactor",
-  "compactor_model": "cheap"
+  "compactor_role": "compactor"
 }
 ```
 
@@ -327,15 +326,12 @@ budget — which is checked between steps and now covers the waiting for free.
 stops loudly: the reason names the status, the endpoint and the attempts, because
 that string is what the CLI prints and what a scheduler reads.
 
-Within one pass, `models` is a preference order — a rate-limited favourite
-reaches the cheaper sibling immediately rather than waiting first.
-
 Retried: a request that never completed, 408, 409, 429, and 5xx. Not retried: 400
 (our request is malformed), 401 and 403 (the key is wrong), 404 (the model id is
 wrong). Another pass over those fails identically, only slower.
 
-Backoff is exponential and **jittered**, so a chain of endpoints and concurrent
-agents do not come back at the same instant and collide on the same limit again.
+Backoff is exponential and **jittered**, so concurrent agents do not come back at
+the same instant and collide on the same limit again.
 A `Retry-After` header wins over our guess.
 
 A failed call never counts as a turn against `max_turns`, and every retry is
@@ -372,39 +368,39 @@ line, so the fragment is the only casualty. A reader takes complete lines only.
 A line the harness cannot write stops the run with `usage_ledger_failed`: spend
 nobody can see is spend no budget can hold.
 
-### `models`
+### `model`
 
-Endpoints speaking the **OpenAI chat-completions** wire format, tried in order.
-Anything that speaks it works: a hosted provider, a compatibility endpoint, or a
-local server.
+One endpoint speaking the **OpenAI chat-completions** wire format. Anything that
+speaks it works: a hosted provider, a compatibility endpoint, or a local server.
 
 ```json
-"models": [
-  { "id": "opus",
-    "base_url": "https://api.anthropic.com/v1",
-    "wire_model_id": "claude-opus-5",
-    "api_key_env": "ANTHROPIC_API_KEY",
-    "headers": { "anthropic-beta": "compact-2026-01-12" },
-    "params": { "reasoning_effort": "high" } },
-  { "id": "local",
-    "base_url": "http://localhost:8000/v1",
-    "wire_model_id": "qwen3-coder",
-    "api_key_env": "LOCAL_LLM_KEY" }
-]
+"model": {
+  "id": "opus",
+  "base_url": "https://api.anthropic.com/v1",
+  "wire_model_id": "claude-opus-5",
+  "api_key_env": "ANTHROPIC_API_KEY",
+  "headers": { "anthropic-beta": "compact-2026-01-12" },
+  "params": { "reasoning_effort": "high" }
+}
 ```
+
+**Every call goes to it**: each turn and each compaction summary. A subagent calls
+the model its own spec names. There is no fallback: a run that quietly moved to
+another endpoint would change its price, its behavior and the provider seeing its
+data without anyone noticing. A failing endpoint is retried as above and then stops
+the run, loudly.
 
 A model is not a name — it is a URL, a credential, and whatever that endpoint
 calls the model. `id` is ours and is what a transcript records; `wire_model_id`
-is what goes on the wire, so the same model behind two providers stays two
-entries with one name each.
+is what goes on the wire.
 
 `headers` is merged into every request to that endpoint and `params` into the
 request body. That is where anything provider-specific goes — a beta header,
 `reasoning_effort`, `temperature` — so the harness needs no field per vendor and
 no top-level `effort` or `betas`.
 
-`context_tokens` is the window compaction measures against, per model because it
-varies by an order of magnitude between them. The harness counts the request in
+`context_tokens` is the window compaction measures against; windows vary by an order
+of magnitude between models. The harness counts the request in
 its own tokenizer's units; a consumer whose endpoint disagrees sets a lower
 window or threshold.
 

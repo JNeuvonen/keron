@@ -37,10 +37,7 @@ Agent::Agent(const Config& config, const std::string& role, const std::string& t
     return;
   }
 
-  std::vector<std::string> model_ids;
-  model_ids.reserve(config.models.size());
-  for (const ModelEndpoint& model : config.models) model_ids.push_back(model.id);
-  if (!log_.header(role, tool_schemas(config.tools), model_ids)) {
+  if (!log_.header(role, tool_schemas(config.tools), config.model.id)) {
     halted_.store(true);
     stop_reason_ = "log_failed";
     return;
@@ -124,20 +121,15 @@ void Agent::record_usage(nlohmann::json call) {
 }
 
 double Agent::charge(std::string_view purpose, const ChatResponse& response) {
-  const ModelEndpoint* model = nullptr;
-  for (const ModelEndpoint& candidate : config_.models) {
-    if (candidate.id == response.model_id) model = &candidate;
-  }
+  const ModelEndpoint& model = config_.model;
   const double cost =
-      model ? model->cost_usd(response.input_tokens, response.cached_input_tokens,
-                              response.output_tokens)
-            : 0.0;
+      model.cost_usd(response.input_tokens, response.cached_input_tokens, response.output_tokens);
   spent_usd_ += cost;
   record_usage({{"purpose", purpose},
                 {"status", "ok"},
                 {"model_id", response.model_id},
-                {"wire_model_id", model ? model->wire_model_id : ""},
-                {"priced", model != nullptr && model->priced},
+                {"wire_model_id", model.wire_model_id},
+                {"priced", model.priced},
                 {"input_tokens", response.input_tokens},
                 {"cached_input_tokens", response.cached_input_tokens},
                 {"output_tokens", response.output_tokens},
@@ -315,7 +307,7 @@ bool Agent::summarize_span(const nlohmann::json& tools, std::size_t cut) {
 
   const std::int64_t before = prompt_tokens(transcript_, tools);
   const auto response =
-      provider_.chat_with(config_.compaction.compactor_model, request, nlohmann::json::array());
+      provider_.chat(request, nlohmann::json::array());
   if (response) {
     charge("summarize", *response);
   } else {
@@ -324,7 +316,7 @@ bool Agent::summarize_span(const nlohmann::json& tools, std::size_t cut) {
   if (halted()) return false;
   if (!response || response->message.content.empty()) {
     const std::string why = response ? "compactor returned nothing" : response.error().message;
-    log_.summarize_failed(why, config_.compaction.compactor_model);
+    log_.summarize_failed(why, config_.model.id);
     return false;
   }
 
@@ -338,8 +330,7 @@ bool Agent::summarize_span(const nlohmann::json& tools, std::size_t cut) {
 // summarizer failed. A compaction failure must never end a run that could have
 // continued on less context.
 bool Agent::compact_if_needed(const nlohmann::json& tools) {
-  const ModelEndpoint* model = config_.primary_model();
-  if (model == nullptr) return true;
+  const ModelEndpoint* model = &config_.model;
   if (prompt_tokens(transcript_, tools) < config_.compaction.trigger_tokens(model->context_tokens)) {
     return true;
   }

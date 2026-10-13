@@ -46,14 +46,13 @@ will drift; re-read before treating this as current.
 | Taken | Reason |
 |---|---|
 | `max_budget_usd` | Dollars is the unit that actually matters. We kept tokens as well. |
-| `fallback_model` | Cheap, real reliability — but reshaped. See below. |
+| `fallback_model` | Left out. A silent switch to another endpoint changes price, behavior and data handling unseen. |
 
 ## Models are endpoints, not names
 
-The SDK's `model` and `fallback_model` are strings, because Claude Code talks to
-one provider. Following ronv2's `ModelEntry` instead, a model here carries
-`base_url`, `wire_model_id`, `api_key_env`, `headers` and `params`, and the list
-is ordered so the fallback chain is the array.
+The SDK's `model` is a string, because Claude Code talks to one provider.
+Following ronv2's `ModelEntry` instead, a model here carries `base_url`,
+`wire_model_id`, `api_key_env`, `headers` and `params`.
 
 That is what makes "any OpenAI-compatible endpoint" true rather than aspirational:
 a local server and a hosted provider are the same kind of object. It also removes
@@ -146,7 +145,7 @@ appends one message per result and needs fixing before the provider lands.
 `prompt_tokens`. We count the request ourselves with an in-process tokenizer.
 A second opinion from the endpoint can disagree, but it cannot decide whether
 we send: a local count is the only way to prune before a call that would fail,
-and it is the same for every endpoint in the fallback list.
+and it does not depend on which endpoint is configured.
 
 **C++ has no official Anthropic SDK.** The provider will be raw HTTP against
 `/v1/messages`, which is supported and documented, but it means the request

@@ -58,8 +58,8 @@ what the loader accepts.
 
 ```json
 {
-  "models": [{ "id": "opus", "base_url": "https://api.anthropic.com/v1",
-               "wire_model_id": "claude-opus-5", "api_key_env": "ANTHROPIC_API_KEY" }],
+  "model": { "id": "opus", "base_url": "https://api.anthropic.com/v1",
+             "wire_model_id": "claude-opus-5", "api_key_env": "ANTHROPIC_API_KEY" },
   "agent_role": "bookkeeper",
   "context": { "exec": ["python", "${HARNESS_HOME}/context/accounts.py"], "env": ["CLIENT_ID"] },
   "executables": { "python": "/opt/venv/bin/python" },
