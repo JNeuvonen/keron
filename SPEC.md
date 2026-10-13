@@ -67,6 +67,10 @@ and those are different actions on a leased tenant.
 Stopping without calling the terminating tool counts as **unfinished**, not
 finished: the model answered but never said it was done.
 
+**A model that sends the same tool calls six turns in a row stops as `repeating`**,
+exit code `1`. It is stuck, every repeat costs a turn, and a later run starting from a
+fresh context usually frees it.
+
 **SIGTERM or SIGINT stops a run as `terminated`**, exit code `1`, with the end
 in the journal like any other stop. The run halts at its next step, and running
 tools are killed. A step still on a provider call after 20 seconds is

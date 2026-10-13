@@ -101,7 +101,7 @@ int exit_code_for(std::string_view stop_reason) {
   if (stop_reason == "no_tool_calls") return kUnfinished;
   // Whoever stopped it decides whether it continues; nothing about it failed.
   if (stop_reason == "terminated") return kUnfinished;
-  if (stop_reason == "max_turns" || stop_reason == "wall_clock" ||
+  if (stop_reason == "max_turns" || stop_reason == "wall_clock" || stop_reason.starts_with("repeating") ||
       stop_reason == "context_exhausted" || stop_reason.starts_with("usd_budget")) {
     return kUnfinished;
   }
@@ -511,6 +511,18 @@ void Agent::step_agent() {
 
   if (response->message.tool_calls.empty()) {
     halt("no_tool_calls");
+    return;
+  }
+
+  // A model sending the very same calls turn after turn is stuck, and every repeat
+  // costs a turn. A later run starts from a fresh context, which usually frees it.
+  nlohmann::json calls = nlohmann::json::array();
+  for (const ToolCall& call : response->message.tool_calls) calls.push_back({call.name, call.arguments});
+  const std::string signature = calls.dump();
+  identical_turns_ = signature == last_calls_ ? identical_turns_ + 1 : 1;
+  last_calls_ = signature;
+  if (identical_turns_ >= kMaxIdenticalTurns) {
+    halt("repeating: the same tool calls " + std::to_string(identical_turns_) + " turns in a row");
     return;
   }
 

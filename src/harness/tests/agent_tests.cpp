@@ -1199,6 +1199,26 @@ void termination_stops_a_run_as_resumable() {
                    std::string("ends_loop"), "the request does not stop the next run");
 }
 
+void a_model_repeating_the_same_calls_is_stopped() {
+  std::vector<std::string> same(10, tool_reply("[" + echo_call("c", 7) + "]"));
+  ScriptedModel model(same);
+  Config config = load_into_temp_home();
+  model.point(config);
+  Agent agent(config, config.agent_role, "go");
+  run_until_stop(agent);
+  check::expect(agent.stop_reason().starts_with("repeating"), "stopped as repeating: " + agent.stop_reason());
+  check::expect_eq(agent.turns(), 6, "on the sixth identical turn");
+  check::expect_eq(exit_code_for(agent.stop_reason()), static_cast<int>(kUnfinished), "as resumable");
+
+  std::vector<std::string> varied;
+  for (int i = 0; i < 8; ++i) varied.push_back(tool_reply("[" + echo_call("c", i) + "]"));
+  ScriptedModel model2(varied);
+  model2.point(config);
+  Agent agent2(config, config.agent_role, "go");
+  run_until_stop(agent2);
+  check::expect_eq(agent2.stop_reason(), std::string("ends_loop"), "different calls each turn are not a loop");
+}
+
 void a_text_result_stays_text() {
   RunOutcome outcome{"ends_loop", kFinished, 1, 0.0, {}, "plain words"};
   check::expect_eq(outcome.to_json()["result"].get<std::string>(), std::string("plain words"),
@@ -1244,5 +1264,6 @@ int main() {
   a_message_cuts_a_sleep_short_and_is_delivered();
   a_message_no_turn_answered_waits_for_the_next_run();
   termination_stops_a_run_as_resumable();
+  a_model_repeating_the_same_calls_is_stopped();
   return check::report("agent");
 }

@@ -143,6 +143,10 @@ class Agent {
   // the same transcript to try again.
   double spent_usd_ = 0.0;
   int retry_attempt_ = 0;
+
+  static constexpr int kMaxIdenticalTurns = 6;
+  std::string last_calls_;
+  int identical_turns_ = 0;
   std::atomic<std::int64_t> retry_at_ms_{0};
 
   std::optional<Inbox> inbox_;
