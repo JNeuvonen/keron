@@ -275,6 +275,10 @@ void a_second_pass_folds_the_first_summary_in() {
   int summaries = 0;
   for (const ChatMessage& m : twice) summaries += is_summary_message(m) ? 1 : 0;
   check::expect_eq(summaries, 1, "summaries are folded into one another, never stacked");
+  check::expect(build_compaction_request(once, second_cut).find("carry every fact") != std::string::npos,
+                "and a pass that folds an earlier summary is told to carry it forward");
+  check::expect(build_compaction_request(messages, first_cut).find("carry every fact") == std::string::npos,
+                "a first pass has nothing to carry");
   every_tool_result_still_answers_a_call(twice, "twice");
 }
 

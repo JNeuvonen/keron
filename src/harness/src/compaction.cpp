@@ -147,6 +147,18 @@ std::string build_compaction_request(const std::vector<ChatMessage>& messages, s
       "</transcript>\n\nWrite the checkpoint for the transcript above, as your instructions "
       "say. Do not continue the transcript and do not imitate its turns: output only the "
       "checkpoint.";
+  // Without this a later pass rewrites around the new material and drops what the
+  // earlier checkpoint held, so every pass erodes the start of the run.
+  bool folds_a_summary = false;
+  for (std::size_t i = 0; i < std::min(cut, messages.size()); ++i) {
+    folds_a_summary = folds_a_summary || is_summary_message(messages[i]);
+  }
+  if (folds_a_summary) {
+    material +=
+        " The transcript contains an earlier checkpoint, marked [compacted-context]. Yours "
+        "replaces it and nothing else will remain, so carry every fact, number, identifier "
+        "and open question in it forward, unchanged unless the transcript shows it was wrong.";
+  }
   return material;
 }
 
