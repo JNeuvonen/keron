@@ -81,6 +81,12 @@ bool is_summary_message(const ChatMessage& message) {
   return message.role == "user" && message.content.starts_with(kSummaryMarker);
 }
 
+bool summary_compresses(std::int64_t summary_tokens, std::int64_t span_tokens,
+                        std::int64_t carried_summary_tokens) {
+  const std::int64_t fresh = span_tokens - carried_summary_tokens;
+  return summary_tokens * 2 <= carried_summary_tokens * 2 + fresh;
+}
+
 std::vector<Turn> segment_turns(const std::vector<ChatMessage>& messages) {
   std::vector<Turn> turns;
   std::size_t i = 0;

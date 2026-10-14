@@ -293,6 +293,11 @@ While the request is still over the trigger, another pass folds the newest summa
 and more of the work into one summary, up to three passes. A span holding nothing
 but the last summary is not summarized again.
 
+A summary must halve the new material it folds, or it is refused as the material
+repeated back. An earlier summary in the span is carried forward whole, so it does
+not count against that: halving the span including it would refuse every pass once
+the checkpoint reached half the span.
+
 Truncation is the fallback, for what summarizing could not reach or when the
 summary call failed: the oldest tool results are cut down to
 `tool_output_max_chars`. Tool output dominates a long run — two hundred query

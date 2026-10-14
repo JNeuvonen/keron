@@ -30,6 +30,11 @@ inline constexpr std::string_view kSummaryMarker = "[compacted-context]";
 
 bool is_summary_message(const ChatMessage& message);
 
+// A checkpoint carries the earlier one forward whole, so only the new material has to
+// shrink: by half, or the summary is the material repeated back rather than a checkpoint.
+bool summary_compresses(std::int64_t summary_tokens, std::int64_t span_tokens,
+                        std::int64_t carried_summary_tokens);
+
 // The system prompt and the task, which are never folded away.
 inline constexpr std::size_t kProtectedPrefixSize = 2;
 

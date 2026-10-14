@@ -282,6 +282,17 @@ void a_second_pass_folds_the_first_summary_in() {
   every_tool_result_still_answers_a_call(twice, "twice");
 }
 
+// The numbers are the research lead's: a 13k-token checkpoint carried forward through
+// a 22k span was refused on every turn under a flat half-the-span rule.
+void a_carried_checkpoint_does_not_count_against_compression() {
+  check::expect(!summary_compresses(12000, 22000, 0), "a first pass must halve its span");
+  check::expect(summary_compresses(11000, 22000, 0), "and passes when it does");
+  check::expect(summary_compresses(13000, 22000, 12000),
+                "a carried checkpoint is kept whole; only the new 10k must halve");
+  check::expect(!summary_compresses(18000, 22000, 12000),
+                "a summary that repeats the new material back is still refused");
+}
+
 void the_request_carries_the_material_not_the_instruction() {
   const std::vector<ChatMessage> messages = conversation(3);
   const std::string request = build_compaction_request(messages, messages.size());
@@ -331,6 +342,7 @@ int main() {
   the_system_prompt_and_task_are_never_folded();
   folding_leaves_a_valid_transcript();
   a_second_pass_folds_the_first_summary_in();
+  a_carried_checkpoint_does_not_count_against_compression();
   the_request_carries_the_material_not_the_instruction();
   return check::report("compaction");
 }

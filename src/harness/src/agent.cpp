@@ -324,12 +324,16 @@ bool Agent::summarize_span(const nlohmann::json& tools, std::size_t cut) {
     return false;
   }
 
-  // A summary no smaller than what it replaces is the material repeated back, not
-  // a checkpoint; keeping it would spend the call and buy no room.
   const std::vector<ChatMessage> span(transcript_.begin() + static_cast<std::ptrdiff_t>(kProtectedPrefixSize),
                                       transcript_.begin() + static_cast<std::ptrdiff_t>(cut));
+  std::vector<ChatMessage> carried;
+  for (const ChatMessage& message : span) {
+    if (is_summary_message(message)) carried.push_back(message);
+  }
   const std::int64_t span_tokens = prompt_tokens(span, nlohmann::json::array());
-  if (count_tokens(response->message.content) * 2 > span_tokens) {
+  const std::int64_t carried_tokens =
+      carried.empty() ? 0 : prompt_tokens(carried, nlohmann::json::array());
+  if (!summary_compresses(count_tokens(response->message.content), span_tokens, carried_tokens)) {
     log_.summarize_failed("summary of " + std::to_string(count_tokens(response->message.content)) +
                               " tokens does not compress a span of " + std::to_string(span_tokens),
                           config_.model.id);
