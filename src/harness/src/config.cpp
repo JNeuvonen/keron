@@ -581,7 +581,7 @@ std::expected<Config, ConfigError> load_config_within(
   config.budget.wall_clock_seconds = budget.value("wall_clock_seconds", std::int64_t{0});
   if (config.budget.max_turns == 0) config.budget.max_turns = document.value("max_turns", 0);
   if (config.budget.tokens <= 0) return fail("budget.tokens must be positive");
-  if (config.budget.wall_clock_seconds <= 0) return fail("budget.wall_clock_seconds must be positive");
+  if (config.budget.wall_clock_seconds < 0) return fail("budget.wall_clock_seconds cannot be negative");
   if (config.budget.max_turns < 0) return fail("max_turns cannot be negative");
 
 

@@ -143,6 +143,22 @@ void a_broken_config_never_starts() {
           "a zero token budget is a configuration mistake, not a valid run");
 }
 
+void the_wall_clock_is_optional() {
+  const auto with_clock = [](const std::string& clock) {
+    std::string body = config_json(required_tools());
+    const std::string field = ",\"wall_clock_seconds\":10";
+    body.replace(body.find(field), field.size(), clock);
+    return body;
+  };
+  const auto uncapped = load_config_in_home(write_variant("no_wall_clock", with_clock("")));
+  check::expect(uncapped.has_value(),
+                "a run need not have a wall clock" + (uncapped ? std::string() : ": " + uncapped.error().message));
+  if (uncapped) check::expect_eq(uncapped->budget.wall_clock_seconds, std::int64_t{0}, "and then has none");
+  const auto negative =
+      load_config_in_home(write_variant("negative_wall_clock", with_clock(",\"wall_clock_seconds\":-1")));
+  check::expect(!negative.has_value(), "a negative one is a mistake");
+}
+
 // The interpreter is checked by running it, not by stat-ing it.
 void a_broken_interpreter_never_starts() {
   const auto missing = load_config_in_home(write_variant(
@@ -798,6 +814,7 @@ int main() {
   ::setenv("HARNESS_TEST_ALLOWED", "visible", 1);
   ::setenv("TENANT_DSN", "postgresql://example/read-only", 1);
   ::setenv("HARNESS_TEST_KEY", "not-a-real-key", 1);
+  the_wall_clock_is_optional();
   ::setenv("ANTHROPIC_API_KEY", "not-a-real-key", 1);
   ::setenv("LOCAL_LLM_KEY", "not-a-real-key", 1);
 
