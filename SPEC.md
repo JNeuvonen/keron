@@ -370,12 +370,17 @@ spent. Logging being off does not turn it off.
 ```json
 {"purpose":"turn","status":"ok","model_id":"minimax-m3","wire_model_id":"MiniMaxAI/MiniMax-M3",
  "priced":true,"input_tokens":18065,"cached_input_tokens":17664,"output_tokens":104,
- "cost_usd":0.0012,"role":"researcher","caller_run_dir":"…/runs/1791800998034",
+ "cost_usd":0.0012,"first_token_ms":640,"duration_ms":1850,"role":"researcher","caller_run_dir":"…/runs/1791800998034",
  "ts":1791801000123,"agent_id":"swap-1m-researcher","run_dir":"…/runs/1791800998034",
  "pid":41233,"seq":3}
 ```
 
-`purpose` is `turn` or `summarize`. A failed call has `status: "error"`,
+`purpose` is `turn` or `summarize`. `first_token_ms` is the wait until the model
+produced its first token, reasoning or tool call included, and `duration_ms` the
+whole call; the first is queueing and prompt processing, the rest generation, which
+is how a slow provider is told apart from a long answer. Requests are streamed for
+this alone, and folded back into one response before anything reads them; a
+provider that does not stream leaves `first_token_ms` out. A failed call has `status: "error"`,
 `http_status` and `error`, and zero tokens and cost: a refused request is not
 billed, and what a timed-out one cost is unknown. `run_dir` is the root run's;
 `caller_run_dir` is the agent that made the call, a subagent's own directory for

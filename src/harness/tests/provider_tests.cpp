@@ -4,8 +4,11 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <sstream>
+#include <fstream>
 #include <thread>
 
 #include "check.h"
@@ -213,6 +216,112 @@ void a_dead_endpoint_is_an_error_naming_it() {
   }
 }
 
+// Fragments as a provider streams them: a tool call's arguments split across
+// chunks, reasoning before content, usage alone in the last chunk.
+const char* kStream =
+    "data: {\"id\":\"r1\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\"}}]}\n\n"
+    "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"think \"}}]}\n\n"
+    "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\"more\"}}]}\n\n"
+    "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"po\"}}]}\n\n"
+    "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ng\"}}]}\n\n"
+    "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c1\","
+    "\"function\":{\"name\":\"echo\",\"arguments\":\"{\\\"x\\\":\"}}]}}]}\n\n"
+    "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,"
+    "\"function\":{\"arguments\":\"1}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n"
+    "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":3,"
+    "\"prompt_tokens_details\":{\"cached_tokens\":5}}}\n\n"
+    "data: [DONE]\n\n";
+
+void a_stream_folds_into_one_response() {
+  const auto parsed = parse_response(assemble_stream(kStream));
+  check::expect(parsed.has_value(), "the folded stream parses");
+  if (!parsed) return;
+  check::expect_eq(parsed->message.content, std::string("pong"), "content is concatenated");
+  check::expect_eq(parsed->message.reasoning_content, std::string("think more"),
+                   "both spellings of reasoning are kept");
+  check::expect_eq(parsed->message.tool_calls.size(), std::size_t{1}, "one tool call");
+  if (!parsed->message.tool_calls.empty()) {
+    check::expect_eq(parsed->message.tool_calls[0].arguments.value("x", 0), 1,
+                     "its arguments are joined across chunks before parsing");
+    check::expect_eq(parsed->message.tool_calls[0].name, std::string("echo"), "and named");
+  }
+  check::expect_eq(parsed->finish_reason, std::string("tool_calls"), "finish reason");
+  check::expect_eq(parsed->input_tokens, std::int64_t{7}, "usage from the last chunk");
+  check::expect_eq(parsed->cached_input_tokens, std::int64_t{5}, "cached tokens too");
+  const std::string plain = R"({"choices":[{"message":{"content":"x"}}]})";
+  check::expect_eq(assemble_stream(plain), plain, "a body that is not a stream passes through");
+}
+
+void the_first_token_is_the_first_generated_text() {
+  check::expect(!carries_first_token(R"(data: {"choices":[{"delta":{"role":"assistant"}}]})"),
+                "a role announcement is not a token");
+  check::expect(!carries_first_token(R"(data: {"choices":[],"usage":{"prompt_tokens":1}})"),
+                "nor is usage");
+  check::expect(carries_first_token(R"(data: {"choices":[{"delta":{"reasoning":"a"}}]})"),
+                "reasoning is");
+  check::expect(carries_first_token(R"(data: {"choices":[{"delta":{"tool_calls":[{"index":0}]}}]})"),
+                "and so is a tool call");
+  check::expect(!carries_first_token("data: [DONE]"), "the end marker is not");
+}
+
+void a_streamed_call_is_timed() {
+  httplib::Server server;
+  bool asked_to_stream = false;
+  server.Post("/v1/chat/completions", [&](const httplib::Request& req, httplib::Response& res) {
+    asked_to_stream = nlohmann::json::parse(req.body).value("stream", false);
+    res.set_chunked_content_provider("text/event-stream", [](std::size_t, httplib::DataSink& sink) {
+      const std::string all = kStream;
+      const auto split = all.find("data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\"");
+      sink.write(all.data(), split);
+      std::this_thread::sleep_for(std::chrono::milliseconds(150));
+      sink.write(all.data() + split, all.size() - split);
+      sink.done();
+      return true;
+    });
+  });
+  const int port = server.bind_to_any_port("127.0.0.1");
+  std::thread serving([&] { server.listen_after_bind(); });
+
+  Config config = load();
+  config.model.base_url = "http://127.0.0.1:" + std::to_string(port) + "/v1";
+  config.model.api_key_env = "HARNESS_TEST_KEY";
+  const Provider provider{config};
+  const auto response = provider.chat({ChatMessage{"user", "ping", {}, {}, {}}},
+                                      nlohmann::json::array());
+  server.stop();
+  serving.join();
+
+  check::expect(asked_to_stream, "the request asks for a stream");
+  check::expect(response.has_value(), "the streamed answer arrives");
+  if (!response) return;
+  check::expect_eq(response->message.content, std::string("pong"), "assembled");
+  check::expect(response->first_token_ms >= 150,
+                "the first token is timed when it arrives, not when the role does");
+  check::expect(response->duration_ms >= response->first_token_ms, "and the whole call after it");
+}
+
+// Captured from Together (DeepSeek-V4.1-Flash): two parallel tool calls, each
+// announced by index with empty arguments, then filled in fragments.
+void a_real_provider_stream_folds_into_its_tool_calls() {
+  std::ifstream in(fixtures() / "together_stream.txt");
+  std::stringstream body;
+  body << in.rdbuf();
+  const auto parsed = parse_response(assemble_stream(body.str()));
+  check::expect(parsed.has_value(), "the captured stream parses");
+  if (!parsed) return;
+  check::expect_eq(parsed->message.tool_calls.size(), std::size_t{2}, "both calls survive");
+  if (parsed->message.tool_calls.size() == 2) {
+    check::expect_eq(parsed->message.tool_calls[0].arguments.value("expr", ""), std::string("17*23"),
+                     "the first call's arguments");
+    check::expect_eq(parsed->message.tool_calls[1].arguments.value("expr", ""), std::string("5+5"),
+                     "and the second's, kept apart by index");
+    check::expect(parsed->message.tool_calls[1].id.starts_with("call_"), "each with its own id");
+  }
+  check::expect(!parsed->message.reasoning_content.empty(), "the reasoning is kept");
+  check::expect_eq(parsed->finish_reason, std::string("tool_calls"), "finish reason");
+  check::expect(parsed->output_tokens > 0, "and the usage chunk is read");
+}
+
 }  // namespace
 
 // The table, directly. A 401 is a wrong key and a 400 is a malformed request:
@@ -338,5 +447,9 @@ int main() {
   only_transient_failures_are_retried();
   the_delay_grows_stays_bounded_and_is_jittered();
   a_rate_limit_reports_retry_after();
+  a_stream_folds_into_one_response();
+  the_first_token_is_the_first_generated_text();
+  a_streamed_call_is_timed();
+  a_real_provider_stream_folds_into_its_tool_calls();
   return check::report("provider");
 }

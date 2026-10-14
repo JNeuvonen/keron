@@ -125,15 +125,18 @@ double Agent::charge(std::string_view purpose, const ChatResponse& response) {
   const double cost =
       model.cost_usd(response.input_tokens, response.cached_input_tokens, response.output_tokens);
   spent_usd_ += cost;
-  record_usage({{"purpose", purpose},
-                {"status", "ok"},
-                {"model_id", response.model_id},
-                {"wire_model_id", model.wire_model_id},
-                {"priced", model.priced},
-                {"input_tokens", response.input_tokens},
-                {"cached_input_tokens", response.cached_input_tokens},
-                {"output_tokens", response.output_tokens},
-                {"cost_usd", cost}});
+  nlohmann::json call{{"purpose", purpose},
+                      {"status", "ok"},
+                      {"model_id", response.model_id},
+                      {"wire_model_id", model.wire_model_id},
+                      {"priced", model.priced},
+                      {"input_tokens", response.input_tokens},
+                      {"cached_input_tokens", response.cached_input_tokens},
+                      {"output_tokens", response.output_tokens},
+                      {"cost_usd", cost},
+                      {"duration_ms", response.duration_ms}};
+  if (response.first_token_ms >= 0) call["first_token_ms"] = response.first_token_ms;
+  record_usage(std::move(call));
   return cost;
 }
 

@@ -46,6 +46,8 @@ struct ChatResponse {
   std::int64_t output_tokens = 0;
   std::string finish_reason;
   std::string model_id;  // the endpoint id we reached, not the wire name
+  std::int64_t first_token_ms = -1;  // -1 when the provider did not stream
+  std::int64_t duration_ms = 0;
 
   // The provider's response verbatim, so a transcript records what came back
   // rather than what we managed to parse out of it — and so compaction blocks

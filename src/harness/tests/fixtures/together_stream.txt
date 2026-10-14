@@ -1,0 +1,31 @@
+data: {"id":"cd5e31f4-aws_ec1","object":"chat.completion.chunk","created":1791964863,"model":"deepseek-ai/DeepSeek-V4.1-Flash","system_fingerprint":"default","choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":""},"logprobs":null,"finish_reason":null}]}
+
+data: {"id":"cd5e31f4-aws_ec1","object":"chat.completion.chunk","created":1791964863,"model":"deepseek-ai/DeepSeek-V4.1-Flash","system_fingerprint":"default","choices":[{"index":0,"delta":{"reasoning_content":"We"},"logprobs":null,"finish_reason":null}]}
+
+data: {"id":"cd5e31f4-aws_ec1","object":"chat.completion.chunk","created":1791964863,"model":"deepseek-ai/DeepSeek-V4.1-Flash","system_fingerprint":"default","choices":[{"index":0,"delta":{"reasoning_content":" need two separate calls. Use"},"logprobs":null,"finish_reason":null}]}
+
+data: {"id":"cd5e31f4-aws_ec1","object":"chat.completion.chunk","created":1791964863,"model":"deepseek-ai/DeepSeek-V4.1-Flash","system_fingerprint":"default","choices":[{"index":0,"delta":{"reasoning_content":" calc twice in"},"logprobs":null,"finish_reason":null}]}
+
+data: {"id":"cd5e31f4-aws_ec1","object":"chat.completion.chunk","created":1791964863,"model":"deepseek-ai/DeepSeek-V4.1-Flash","system_fingerprint":"default","choices":[{"index":0,"delta":{"reasoning_content":" one block since"},"logprobs":null,"finish_reason":null}]}
+
+data: {"id":"cd5e31f4-aws_ec1","object":"chat.completion.chunk","created":1791964863,"model":"deepseek-ai/DeepSeek-V4.1-Flash","system_fingerprint":"default","choices":[{"index":0,"delta":{"reasoning_content":" independent."},"logprobs":null,"finish_reason":null}]}
+
+data: {"id":"cd5e31f4-aws_ec1","object":"chat.completion.chunk","created":1791964863,"model":"deepseek-ai/DeepSeek-V4.1-Flash","system_fingerprint":"default","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_01a1396ded1f72629673acfe","type":"function","function":{"name":"calc","arguments":""}}],"reasoning_content":null},"logprobs":null,"finish_reason":null}]}
+
+data: {"id":"cd5e31f4-aws_ec1","object":"chat.completion.chunk","created":1791964863,"model":"deepseek-ai/DeepSeek-V4.1-Flash","system_fingerprint":"default","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{"}}],"reasoning_content":null},"logprobs":null,"finish_reason":null}]}
+
+data: {"id":"cd5e31f4-aws_ec1","object":"chat.completion.chunk","created":1791964863,"model":"deepseek-ai/DeepSeek-V4.1-Flash","system_fingerprint":"default","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"expr\":\"17*23\"}"}}],"reasoning_content":null},"logprobs":null,"finish_reason":null}]}
+
+data: {"id":"cd5e31f4-aws_ec1","object":"chat.completion.chunk","created":1791964863,"model":"deepseek-ai/DeepSeek-V4.1-Flash","system_fingerprint":"default","choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"id":"call_01a1396ded7175d3a716dad8","type":"function","function":{"name":"calc","arguments":""}}],"reasoning_content":null},"logprobs":null,"finish_reason":null}]}
+
+data: {"id":"cd5e31f4-aws_ec1","object":"chat.completion.chunk","created":1791964863,"model":"deepseek-ai/DeepSeek-V4.1-Flash","system_fingerprint":"default","choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"function":{"arguments":"{"}}],"reasoning_content":null},"logprobs":null,"finish_reason":null}]}
+
+data: {"id":"cd5e31f4-aws_ec1","object":"chat.completion.chunk","created":1791964863,"model":"deepseek-ai/DeepSeek-V4.1-Flash","system_fingerprint":"default","choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"function":{"arguments":"\"expr\":\"5+5\"}"}}],"reasoning_content":null},"logprobs":null,"finish_reason":null}]}
+
+data: {"id":"cd5e31f4-aws_ec1","object":"chat.completion.chunk","created":1791964863,"model":"deepseek-ai/DeepSeek-V4.1-Flash","system_fingerprint":"default","choices":[{"index":0,"delta":{"reasoning_content":null},"logprobs":null,"finish_reason":"tool_calls"}]}
+
+data: {"id":"cd5e31f4-aws_ec1","object":"chat.completion.chunk","created":1791964863,"model":"deepseek-ai/DeepSeek-V4.1-Flash","system_fingerprint":"default","choices":[],"usage":{"prompt_tokens":302,"completion_tokens":84,"total_tokens":386,"prompt_tokens_details":{"cached_tokens":0},"completion_tokens_details":{"reasoning_tokens":15}}}
+
+data: [DONE]
+
+

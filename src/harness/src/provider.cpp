@@ -3,7 +3,11 @@
 #include <httplib.h>
 
 #include <algorithm>
+#include <chrono>
+#include <map>
+#include <optional>
 #include <random>
+#include <sstream>
 
 namespace Harness {
 namespace {
@@ -75,6 +79,10 @@ nlohmann::json build_request(const ModelEndpoint& model, const std::vector<ChatM
                              const nlohmann::json& tools) {
   nlohmann::json body{{"model", model.wire_model_id}, {"messages", messages_to_json(messages)}};
   if (!tools.empty()) body["tools"] = tools;
+  // Streamed only so the time to the first token can be measured; the stream is
+  // folded back into one response before anything reads it.
+  body["stream"] = true;
+  body["stream_options"] = {{"include_usage", true}};
 
   // Provider knobs last, so a config can override anything we chose — that is
   // what makes params the escape hatch instead of a field per vendor.
@@ -128,6 +136,100 @@ std::expected<ChatResponse, ProviderError> parse_response(const std::string& bod
   return response;
 }
 
+namespace {
+
+std::optional<nlohmann::json> sse_data(std::string_view line) {
+  if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+  if (!line.starts_with("data:")) return std::nullopt;
+  line.remove_prefix(5);
+  while (!line.empty() && line.front() == ' ') line.remove_prefix(1);
+  if (line == "[DONE]") return std::nullopt;
+  auto chunk = nlohmann::json::parse(line, nullptr, false);
+  if (chunk.is_discarded() || !chunk.is_object()) return std::nullopt;
+  return chunk;
+}
+
+bool is_stream(const std::string& body) {
+  const auto start = body.find_first_not_of(" \t\r\n");
+  return start != std::string::npos && body.compare(start, 5, "data:") == 0;
+}
+
+}  // namespace
+
+bool carries_first_token(std::string_view line) {
+  const auto chunk = sse_data(line);
+  if (!chunk || !chunk->contains("choices") || !(*chunk)["choices"].is_array()) return false;
+  for (const auto& choice : (*chunk)["choices"]) {
+    if (!choice.contains("delta") || !choice["delta"].is_object()) continue;
+    const auto& delta = choice["delta"];
+    for (const char* key : {"content", "reasoning_content", "reasoning"}) {
+      if (!string_or_empty(delta, key).empty()) return true;
+    }
+    if (delta.contains("tool_calls") && delta["tool_calls"].is_array() && !delta["tool_calls"].empty()) {
+      return true;
+    }
+  }
+  return false;
+}
+
+std::string assemble_stream(const std::string& body) {
+  if (!is_stream(body)) return body;
+  std::string content;
+  std::string reasoning;
+  std::string finish_reason;
+  std::map<int, nlohmann::json> calls;
+  nlohmann::json usage;
+  nlohmann::json document = nlohmann::json::object();
+
+  std::istringstream lines(body);
+  std::string line;
+  while (std::getline(lines, line)) {
+    const auto chunk = sse_data(line);
+    if (!chunk) continue;
+    for (const char* key : {"id", "model", "created"}) {
+      if (chunk->contains(key) && !document.contains(key)) document[key] = (*chunk)[key];
+    }
+    if (chunk->contains("usage") && (*chunk)["usage"].is_object()) usage = (*chunk)["usage"];
+    if (!chunk->contains("choices") || !(*chunk)["choices"].is_array()) continue;
+    for (const auto& choice : (*chunk)["choices"]) {
+      if (!string_or_empty(choice, "finish_reason").empty()) {
+        finish_reason = string_or_empty(choice, "finish_reason");
+      }
+      if (!choice.contains("delta") || !choice["delta"].is_object()) continue;
+      const auto& delta = choice["delta"];
+      content += string_or_empty(delta, "content");
+      reasoning += string_or_empty(delta, "reasoning_content");
+      reasoning += string_or_empty(delta, "reasoning");
+      if (!delta.contains("tool_calls") || !delta["tool_calls"].is_array()) continue;
+      for (const auto& part : delta["tool_calls"]) {
+        nlohmann::json& call = calls[part.value("index", 0)];
+        if (call.is_null()) {
+          call = {{"id", ""}, {"type", "function"}, {"function", {{"name", ""}, {"arguments", ""}}}};
+        }
+        if (!string_or_empty(part, "id").empty()) call["id"] = string_or_empty(part, "id");
+        if (part.contains("function") && part["function"].is_object()) {
+          const auto& function = part["function"];
+          call["function"]["name"] =
+              call["function"]["name"].get<std::string>() + string_or_empty(function, "name");
+          call["function"]["arguments"] =
+              call["function"]["arguments"].get<std::string>() + string_or_empty(function, "arguments");
+        }
+      }
+    }
+  }
+
+  nlohmann::json message{{"role", "assistant"}, {"content", content}};
+  if (!reasoning.empty()) message["reasoning_content"] = reasoning;
+  if (!calls.empty()) {
+    message["tool_calls"] = nlohmann::json::array();
+    for (auto& [index, call] : calls) message["tool_calls"].push_back(std::move(call));
+  }
+  document["choices"] = nlohmann::json::array(
+      {{{"index", 0}, {"message", std::move(message)}, {"finish_reason", finish_reason}}});
+  if (!usage.is_null()) document["usage"] = usage;
+  return document.dump();
+}
+
 std::expected<ChatResponse, ProviderError> Provider::chat_endpoint(const ModelEndpoint& model,
                                                           const std::vector<ChatMessage>& messages,
                                                           const nlohmann::json& tools) const {
@@ -146,27 +248,53 @@ std::expected<ChatResponse, ProviderError> Provider::chat_endpoint(const ModelEn
   for (const auto& [name, value] : model.headers) headers.emplace(name, value);
 
   const nlohmann::json body = build_request(model, messages, tools);
-  const auto response =
-      client.Post((url.path_prefix + "/chat/completions").c_str(), headers,
-                  body.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace),
-                  "application/json");
+  httplib::Request request;
+  request.method = "POST";
+  request.path = url.path_prefix + "/chat/completions";
+  request.headers = headers;
+  request.set_header("Content-Type", "application/json");
+  request.body = body.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+
+  const auto started = std::chrono::steady_clock::now();
+  const auto since_start = [&started] {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() -
+                                                                 started)
+        .count();
+  };
+  std::string received;
+  std::size_t scanned = 0;
+  std::int64_t first_token_ms = -1;
+  request.content_receiver = [&](const char* data, std::size_t length, std::uint64_t, std::uint64_t) {
+    received.append(data, length);
+    for (std::size_t end; first_token_ms < 0 && (end = received.find('\n', scanned)) != std::string::npos;
+         scanned = end + 1) {
+      if (carries_first_token(std::string_view(received).substr(scanned, end - scanned))) {
+        first_token_ms = since_start();
+      }
+    }
+    return true;
+  };
+  const auto response = client.send(request);
+  const std::int64_t duration_ms = since_start();
 
   if (!response) {
     return std::unexpected(
         ProviderError{"request failed: " + httplib::to_string(response.error()), model.id, 0});
   }
   if (response->status < 200 || response->status >= 300) {
-    ProviderError error{response->body, model.id, response->status};
+    ProviderError error{received, model.id, response->status};
     const std::string header = response->get_header_value("Retry-After");
     if (!header.empty()) error.retry_after_seconds = std::atoi(header.c_str());
     return std::unexpected(error);
   }
 
-  auto parsed = parse_response(response->body);
+  auto parsed = parse_response(assemble_stream(received));
   if (!parsed) {
     return std::unexpected(ProviderError{parsed.error().message, model.id, response->status});
   }
   parsed->model_id = model.id;
+  parsed->first_token_ms = first_token_ms;
+  parsed->duration_ms = duration_ms;
   return parsed;
 }
 

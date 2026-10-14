@@ -5,6 +5,7 @@
 
 #include <expected>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace Harness {
@@ -51,6 +52,14 @@ nlohmann::json build_request(const ModelEndpoint& model, const std::vector<ChatM
                              const nlohmann::json& tools);
 
 std::expected<ChatResponse, ProviderError> parse_response(const std::string& body);
+
+// A streamed (server-sent events) body, folded back into the one-document shape
+// parse_response reads. A body that is not a stream is returned unchanged.
+std::string assemble_stream(const std::string& body);
+
+// Whether one server-sent-events line carries the first generated token: content,
+// reasoning or a tool call. Time to first token is measured at this line.
+bool carries_first_token(std::string_view line);
 
 // Tries each endpoint in order and returns the first that answers. A failure
 // carries the last endpoint's error rather than a summary, because the last one

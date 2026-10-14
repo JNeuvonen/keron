@@ -125,6 +125,8 @@ bool RunLog::turn(int n, const ChatResponse& response, double cost_usd, double s
   record["cached_input_tokens"] = response.cached_input_tokens;
   record["output_tokens"] = response.output_tokens;
   record["finish_reason"] = response.finish_reason;
+  if (response.first_token_ms >= 0) record["first_token_ms"] = response.first_token_ms;
+  record["duration_ms"] = response.duration_ms;
   record["cost_usd"] = cost_usd;
   record["spent_usd"] = spent_usd;
   record["raw"] = response.raw;
