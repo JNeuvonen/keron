@@ -512,6 +512,7 @@ the child's environment rather than fail.
 | `env` | string[] | no | Names pulled from the harness's own environment, for this tool only. The config's `env` arrives regardless. |
 | `max_output_bytes` | int | no | Default 1 MiB. |
 | `agent` | string | no | Path to another spec. A call starts that agent instead of a subprocess. See **Subagents**. |
+| `returns_images` | bool | no | The tool answers `{"content": ..., "images": [absolute paths]}`. See **Pictures** below. |
 
 **`ends_loop` is independent of having something to run.** A bare `finish_task_and_quit`
 ends the run without executing anything; a `submit_filing` could run and then end.
@@ -528,6 +529,23 @@ harness implements them. `sleep` has no `exec` and must not set `ends_loop`.
 **When `max_turns` is omitted the model decides when to stop**, so at least one
 tool it is allowed to call must set `ends_loop`. A required `finish_task_and_quit` always
 satisfies that.
+
+### Pictures
+
+A tool that sets `returns_images` answers `{"content": <any JSON>, "images":
+["/abs/chart.png", ...]}`. `content` becomes the tool result; each image must be
+an absolute path to an existing png, jpeg, webp or gif, or the call fails and the
+model is told which path.
+
+Providers accept pictures only in user messages, and a user message between two
+tool results breaks the conversation. So the pictures of a whole tool group are
+held until every call in it is answered, then sent as one user message naming
+the calls they came from.
+
+The transcript keeps paths; the bytes are read and base64-encoded only when a
+request is built, so a picture deleted since is sent as a note saying so. Each
+picture counts as 1,024 tokens toward compaction, roughly what providers resize
+one to.
 
 ### Subagents
 

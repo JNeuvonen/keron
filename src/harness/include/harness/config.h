@@ -185,6 +185,11 @@ struct ToolSpec {
   // Calling this tool stops the run. The consumer decides what it means.
   bool ends_loop = false;
 
+  // The result is {"content": ..., "images": [absolute paths]}. Providers accept
+  // pictures only from the user, so they follow the group's tool results as one
+  // user message.
+  bool returns_images = false;
+
   // A subagent: the spec of the agent a call to this tool starts, instead of a
   // subprocess. The call's arguments are the child's task, and what the child
   // passes to the tool that ends it is this call's result. Its own spec, so its

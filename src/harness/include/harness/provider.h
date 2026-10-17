@@ -4,6 +4,7 @@
 #include <harness/config.h>
 
 #include <expected>
+#include <filesystem>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -47,6 +48,9 @@ const std::vector<std::string>& harness_primitives();
 
 // Tool declarations as the wire wants them.
 nlohmann::json tool_schemas(const std::vector<ToolSpec>& tools);
+
+// Empty for anything that is not a picture a provider accepts.
+std::string image_media_type(const std::filesystem::path& path);
 
 nlohmann::json build_request(const ModelEndpoint& model, const std::vector<ChatMessage>& messages,
                              const nlohmann::json& tools);

@@ -177,6 +177,27 @@ bool Agent::halt_if_over_budget() {
   return false;
 }
 
+// The picture contract is checked here rather than trusted: a path that does not
+// resolve fails this call, where the model can see it, instead of the next request.
+static std::optional<std::string> unpack_images(const nlohmann::json& value, std::string& content,
+                                                std::vector<std::string>& images) {
+  if (!value.is_object() || !value.contains("content") || !value.contains("images") ||
+      !value["images"].is_array()) {
+    return "a returns_images tool must answer {\"content\": ..., \"images\": [paths]}";
+  }
+  for (const auto& entry : value["images"]) {
+    if (!entry.is_string()) return std::string("each image must be a path string");
+    const std::filesystem::path path(entry.get<std::string>());
+    if (!path.is_absolute()) return "image path is not absolute: " + path.string();
+    if (!std::filesystem::is_regular_file(path)) return "image is not a file: " + path.string();
+    if (image_media_type(path).empty()) return "image is not png, jpeg, webp or gif: " + path.string();
+    images.push_back(path.string());
+  }
+  const nlohmann::json& body = value["content"];
+  content = body.is_string() ? body.get<std::string>() : body.dump();
+  return std::nullopt;
+}
+
 void Agent::collect_finished_tools() {
   const auto now = std::chrono::steady_clock::now();
   for (InFlightTool& tool : in_flight_tools_) {
@@ -202,6 +223,14 @@ void Agent::collect_finished_tools() {
         const SubprocessResult result = tool.child->take_result();
         tool.content = result.ok() ? result.value.dump() : result.error;
         tool.failed = !result.ok();
+        const ToolSpec* spec = config_.find_tool(tool.name);
+        if (result.ok() && spec != nullptr && spec->returns_images) {
+          if (const auto problem = unpack_images(result.value, tool.content, tool.images)) {
+            tool.content = *problem;
+            tool.images.clear();
+            tool.failed = true;
+          }
+        }
         tool.finished = true;
       }
       continue;
@@ -467,6 +496,11 @@ void Agent::step_agent() {
       continue;
     }
     push_message(ChatMessage{"tool", tool.content, {}, {}, tool.tool_call_id});
+    if (!tool.images.empty()) {
+      pending_image_sources_ += (pending_image_sources_.empty() ? "" : ", ") + tool.name + " (" +
+                                tool.tool_call_id + "): " + std::to_string(tool.images.size());
+      pending_images_.insert(pending_images_.end(), tool.images.begin(), tool.images.end());
+    }
     // A failed ending tool does not end the run: the model is handed the error
     // and can try again, exactly as with any other tool failure. Ending here
     // would report success while the work it was supposed to do did not happen.
@@ -486,6 +520,15 @@ void Agent::step_agent() {
   // one while a sibling is still running leaves an unanswered tool_call_id, and
   // the provider rejects the whole conversation rather than the missing part.
   if (!in_flight_tools_.empty()) return;
+
+  if (!pending_images_.empty()) {
+    ChatMessage pictures{"user", "Images returned by " + pending_image_sources_ + ".", {}, {}, {}};
+    pictures.images = std::move(pending_images_);
+    pending_images_.clear();
+    pending_image_sources_.clear();
+    push_message(std::move(pictures));
+    if (halted()) return;
+  }
 
   if (halt_if_over_budget()) return;
   if (!deliver_messages()) return;

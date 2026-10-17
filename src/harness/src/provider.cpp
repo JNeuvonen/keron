@@ -3,7 +3,10 @@
 #include <httplib.h>
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <random>
@@ -19,10 +22,52 @@ std::string string_or_empty(const nlohmann::json& node, const char* key) {
   return node.at(key).get<std::string>();
 }
 
+std::string base64(const std::string& bytes) {
+  static constexpr char kAlphabet[] =
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::string out;
+  out.reserve((bytes.size() + 2) / 3 * 4);
+  std::size_t i = 0;
+  for (; i + 2 < bytes.size(); i += 3) {
+    const auto n = (static_cast<unsigned char>(bytes[i]) << 16) |
+                   (static_cast<unsigned char>(bytes[i + 1]) << 8) |
+                   static_cast<unsigned char>(bytes[i + 2]);
+    for (int shift : {18, 12, 6, 0}) out += kAlphabet[(n >> shift) & 63];
+  }
+  if (i < bytes.size()) {
+    unsigned n = static_cast<unsigned char>(bytes[i]) << 16;
+    if (i + 1 < bytes.size()) n |= static_cast<unsigned char>(bytes[i + 1]) << 8;
+    out += kAlphabet[(n >> 18) & 63];
+    out += kAlphabet[(n >> 12) & 63];
+    out += i + 1 < bytes.size() ? kAlphabet[(n >> 6) & 63] : '=';
+    out += '=';
+  }
+  return out;
+}
+
+// A picture that vanished since its tool answered becomes a note, not a failed
+// request: the conversation stays valid and the model learns what it is missing.
+nlohmann::json content_with_images(const ChatMessage& message) {
+  nlohmann::json parts = nlohmann::json::array({{{"type", "text"}, {"text", message.content}}});
+  for (const std::string& path : message.images) {
+    std::ifstream file(path, std::ios::binary);
+    if (!file) {
+      parts.push_back({{"type", "text"}, {"text", "[image unavailable: " + path + "]"}});
+      continue;
+    }
+    const std::string bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+    parts.push_back({{"type", "image_url"},
+                     {"image_url",
+                      {{"url", "data:" + image_media_type(path) + ";base64," + base64(bytes)}}}});
+  }
+  return parts;
+}
+
 nlohmann::json messages_to_json(const std::vector<ChatMessage>& messages) {
   nlohmann::json payload = nlohmann::json::array();
   for (const ChatMessage& message : messages) {
     nlohmann::json item{{"role", message.role}, {"content", message.content}};
+    if (!message.images.empty()) item["content"] = content_with_images(message);
     if (!message.tool_call_id.empty()) item["tool_call_id"] = message.tool_call_id;
     if (!message.tool_calls.empty()) {
       nlohmann::json calls = nlohmann::json::array();
@@ -40,6 +85,17 @@ nlohmann::json messages_to_json(const std::vector<ChatMessage>& messages) {
 }
 
 }  // namespace
+
+std::string image_media_type(const std::filesystem::path& path) {
+  std::string extension = path.extension().string();
+  std::transform(extension.begin(), extension.end(), extension.begin(),
+                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  if (extension == ".png") return "image/png";
+  if (extension == ".jpg" || extension == ".jpeg") return "image/jpeg";
+  if (extension == ".webp") return "image/webp";
+  if (extension == ".gif") return "image/gif";
+  return {};
+}
 
 BaseUrl split_base_url(const std::string& base_url) {
   BaseUrl parts;

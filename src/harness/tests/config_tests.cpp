@@ -280,6 +280,10 @@ void unknown_fields_are_rejected() {
                       "{\"name\":\"finish_task_and_quit\",\"description\":\"d\",\"ends_loop\":true,"
                       "\"exec\":[\"python\",\"-c\",\"pass\"]}"),
           "finish_task_and_quit cannot have exec");
+  rejects("returns_images_without_exec",
+          base_config("{\"name\":\"pictures\",\"description\":\"d\",\"ends_loop\":true,"
+                      "\"returns_images\":true}"),
+          "a tool that runs nothing cannot return pictures");
   rejects("missing_sleep",
           config_json("{\"name\":\"finish_task_and_quit\",\"description\":\"d\",\"ends_loop\":true}"),
           "sleep is required");

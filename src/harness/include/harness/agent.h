@@ -92,6 +92,7 @@ class Agent {
     std::optional<std::chrono::steady_clock::time_point> sleep_until;
     double sleep_seconds = 0;
     std::string content;
+    std::vector<std::string> images;
     bool finished = false;
 
     // A tool that ends the run must have succeeded at it. A checkpoint that
@@ -130,6 +131,11 @@ class Agent {
   std::vector<ChatMessage> transcript_;
   std::vector<std::unique_ptr<Agent>> subagents_;
   std::vector<InFlightTool> in_flight_tools_;
+
+  // Pictures from the current tool group, held until every call in it is answered:
+  // a user message between two tool results is a malformed conversation.
+  std::vector<std::string> pending_images_;
+  std::string pending_image_sources_;
 
   // Atomics are not movable, so an Agent is neither copied nor moved. It is held
   // through unique_ptr wherever it needs to live in a container.

@@ -242,7 +242,7 @@ std::expected<ToolSpec, std::string> parse_tool(const nlohmann::json& entry,
 
   static const std::set<std::string> kToolKeys{
       "name", "description", "input_schema", "strict", "ends_loop",
-      "exec", "env", "max_output_bytes", "agent"};
+      "exec", "env", "max_output_bytes", "agent", "returns_images"};
   if (const auto problem = unknown_key(entry, kToolKeys, "tool")) return std::unexpected(*problem);
 
   ToolSpec tool;
@@ -257,6 +257,7 @@ std::expected<ToolSpec, std::string> parse_tool(const nlohmann::json& entry,
         nlohmann::json{{"type", "object"}, {"properties", nlohmann::json::object()}});
     tool.strict = entry.value("strict", false);
     tool.ends_loop = entry.value("ends_loop", false);
+    tool.returns_images = entry.value("returns_images", false);
     if (entry.contains("exec")) tool.exec = entry["exec"].get<std::vector<std::string>>();
     if (entry.contains("env")) tool.env = entry["env"].get<std::vector<std::string>>();
     tool.max_output_bytes = entry.value("max_output_bytes", std::size_t{1024 * 1024});
@@ -357,6 +358,7 @@ std::optional<std::string> validate_tool(const ToolSpec& tool,
   }
 
   if (tool.max_output_bytes == 0) return where + " needs a positive max_output_bytes";
+  if (tool.returns_images && tool.exec.empty()) return where + " sets returns_images but runs nothing";
 
   if (tool.exec.empty()) return std::nullopt;
   return validate_exec(tool.exec, executables, where);

@@ -904,6 +904,84 @@ Config load_parent_with_helper(const ScriptedModel& model) {
   return *loaded;
 }
 
+Config load_with_picture_tool(const ScriptedModel& model) {
+  const auto directory = std::filesystem::temp_directory_path() / "genericharness_agent_tests";
+  std::filesystem::create_directories(directory);
+  const auto spec = directory / "picture_spec.json";
+  std::ofstream(spec)
+      << R"({"model":{"id":"test","base_url":"http://localhost:1/v1","wire_model_id":"m",)"
+      << R"("api_key_env":"HARNESS_TEST_KEY","context_tokens":100000},"agent_role":"test",)"
+      << R"("executables":{"python":{"path":"/usr/bin/python3","check":["-c","pass"]}},)"
+      << R"("max_turns":5,"budget":{"tokens":100000,"wall_clock_seconds":30},"tools":[)"
+      << R"({"name":"picture","description":"draw","returns_images":true,)"
+      << R"("exec":["python","${HARNESS_HOME}/tools/picture_tool.py"]},)"
+      << R"({"name":"echo","description":"echo","exec":["python","${HARNESS_HOME}/tools/echo_tool.py"]},)"
+      << R"({"name":"sleep","description":"pause"},)"
+      << R"({"name":"finish_task_and_quit","description":"answer","ends_loop":true}]})";
+  auto loaded = load_config(spec, fixtures() / "harness_home");
+  if (!loaded) {
+    check::expect(false, "picture spec: " + loaded.error().message);
+    return Config{};
+  }
+  static int n = 0;
+  loaded->home = directory / ("picture-" + std::to_string(++n));
+  std::filesystem::remove_all(loaded->home);
+  std::filesystem::create_directories(loaded->home);
+  model.point(*loaded);
+  return *loaded;
+}
+
+void a_picture_follows_the_whole_tool_group() {
+  ScriptedModel model({tool_reply("[" + call("p1", "picture") + "," + echo_call("c1", 1) + "]"),
+                       finish_task_and_quit_reply()});
+  Config config = load_with_picture_tool(model);
+  Agent agent(config, config.agent_role, "draw");
+  run_until_stop(agent);
+  check::expect_eq(agent.stop_reason(), std::string("ends_loop"), "the run completes");
+
+  const auto& transcript = agent.transcript();
+  std::size_t last_tool = 0;
+  std::size_t picture_at = 0;
+  for (std::size_t i = 0; i < transcript.size(); ++i) {
+    if (transcript[i].role == "tool" && (transcript[i].tool_call_id == "p1" || transcript[i].tool_call_id == "c1")) {
+      last_tool = i;
+      if (transcript[i].tool_call_id == "p1") {
+        check::expect_eq(transcript[i].content, std::string(R"({"drew":1})"),
+                         "the tool result carries only the content");
+      }
+    }
+    if (!transcript[i].images.empty()) picture_at = i;
+  }
+  check::expect(picture_at > last_tool, "the picture comes after both results of the group");
+  check::expect_eq(transcript[picture_at].role, std::string("user"), "as a user message");
+
+  check::expect(model.requests.size() >= 2, "a second request was made");
+  if (model.requests.size() < 2) return;
+  const auto sent = nlohmann::json::parse(model.requests[1])["messages"].back();
+  check::expect(sent["content"].is_array(), "the picture is sent as content parts");
+  const std::string url = sent["content"][1]["image_url"]["url"].get<std::string>();
+  check::expect(url.starts_with("data:image/png;base64,iVBORw0KGgo"), "encoded from the file");
+
+  const std::string logged = read_file(transcript_path(agent));
+  check::expect(logged.find("base64") == std::string::npos, "the transcript keeps the path, not the bytes");
+}
+
+void a_picture_that_is_not_there_fails_the_call() {
+  ScriptedModel model({tool_reply(
+                           R"([{"id":"p1","type":"function","function":{"name":"picture","arguments":"{\"missing\":true}"}}])"),
+                       finish_task_and_quit_reply()});
+  Config config = load_with_picture_tool(model);
+  Agent agent(config, config.agent_role, "draw");
+  run_until_stop(agent);
+  for (const ChatMessage& message : agent.transcript()) {
+    check::expect(message.images.empty(), "no picture message is sent");
+    if (message.role == "tool" && message.tool_call_id == "p1") {
+      check::expect(message.content.find("image is not a file") != std::string::npos,
+                    "the model is told which path failed");
+    }
+  }
+}
+
 void a_subagent_answers_with_its_ending_call() {
   ScriptedModel model({
       tool_reply(R"([{"id":"h1","type":"function","function":{"name":"ask_helper",)"
@@ -1339,5 +1417,7 @@ int main() {
   a_message_no_turn_answered_waits_for_the_next_run();
   termination_stops_a_run_as_resumable();
   a_model_repeating_the_same_calls_is_stopped();
+  a_picture_follows_the_whole_tool_group();
+  a_picture_that_is_not_there_fails_the_call();
   return check::report("agent");
 }

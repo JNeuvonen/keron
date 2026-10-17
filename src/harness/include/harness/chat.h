@@ -26,6 +26,10 @@ struct ChatMessage {
 
   std::vector<ToolCall> tool_calls;  // assistant turns
   std::string tool_call_id;          // tool results
+
+  // Absolute paths, read and encoded only when a request is built, so a transcript
+  // records which pictures were shown without carrying their bytes.
+  std::vector<std::string> images{};
 };
 
 inline void to_json(nlohmann::json& j, const ToolCall& call) {
@@ -37,6 +41,7 @@ inline void to_json(nlohmann::json& j, const ChatMessage& message) {
   if (!message.reasoning_content.empty()) j["reasoning_content"] = message.reasoning_content;
   if (!message.tool_calls.empty()) j["tool_calls"] = message.tool_calls;
   if (!message.tool_call_id.empty()) j["tool_call_id"] = message.tool_call_id;
+  if (!message.images.empty()) j["images"] = message.images;
 }
 
 struct ChatResponse {

@@ -7,6 +7,8 @@ namespace Harness {
 namespace {
 
 constexpr int kMessageOverheadTokens = 4;
+// Providers resize a picture to roughly this many tokens; the tokenizer cannot see it.
+constexpr int kImageTokens = 1024;
 
 constexpr std::size_t kProtectedPrefix = kProtectedPrefixSize;
 
@@ -61,6 +63,7 @@ std::int64_t message_tokens(const ChatMessage& message) {
   n += count_tokens(message.role);
   n += count_tokens(message.content);
   if (!message.tool_call_id.empty()) n += count_tokens(message.tool_call_id);
+  n += static_cast<std::int64_t>(message.images.size()) * kImageTokens;
   for (const ToolCall& call : message.tool_calls) {
     n += count_tokens(call.name);
     n += count_tokens(call.arguments.dump());
