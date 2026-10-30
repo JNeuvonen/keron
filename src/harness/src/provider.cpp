@@ -206,7 +206,12 @@ std::optional<nlohmann::json> sse_data(std::string_view line) {
 }
 
 bool is_stream(const std::string& body) {
-  const auto start = body.find_first_not_of(" \t\r\n");
+  auto start = body.find_first_not_of(" \t\r\n");
+  // A provider may open with SSE comments such as ": keepalive".
+  while (start != std::string::npos && body[start] == ':') {
+    const auto end = body.find('\n', start);
+    start = end == std::string::npos ? end : body.find_first_not_of(" \t\r\n", end);
+  }
   return start != std::string::npos && body.compare(start, 5, "data:") == 0;
 }
 

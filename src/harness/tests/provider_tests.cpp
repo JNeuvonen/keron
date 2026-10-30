@@ -264,6 +264,12 @@ void the_first_token_is_the_first_generated_text() {
   check::expect(!carries_first_token("data: [DONE]"), "the end marker is not");
 }
 
+void a_stream_may_open_with_a_keepalive_comment() {
+  const auto parsed = parse_response(assemble_stream(": keepalive\n\n" + std::string(kStream)));
+  check::expect(parsed.has_value(), "the comment does not hide the stream");
+  if (parsed) check::expect_eq(parsed->message.content, std::string("pong"), "the content survives");
+}
+
 void a_streamed_call_is_timed() {
   httplib::Server server;
   bool asked_to_stream = false;
@@ -449,6 +455,7 @@ int main() {
   a_rate_limit_reports_retry_after();
   a_stream_folds_into_one_response();
   the_first_token_is_the_first_generated_text();
+  a_stream_may_open_with_a_keepalive_comment();
   a_streamed_call_is_timed();
   a_real_provider_stream_folds_into_its_tool_calls();
   return check::report("provider");
