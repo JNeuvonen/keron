@@ -1,5 +1,7 @@
 #include <harness/agentic_loop.h>
 
+#include <cstdlib>
+
 #include <atomic>
 #include <chrono>
 #include <optional>
@@ -13,6 +15,14 @@ static_assert(std::atomic<bool>::is_always_lock_free, "set from a signal handler
 }  // namespace
 
 void AgenticLoop::request_termination() noexcept { termination_requested.store(true); }
+
+std::size_t AgenticLoop::step_threads() {
+  constexpr std::size_t kDefault = 32;
+  const char* raw = ::getenv("HARNESS_STEP_THREADS");
+  if (raw == nullptr) return kDefault;
+  const long parsed = std::strtol(raw, nullptr, 10);
+  return parsed > 0 ? static_cast<std::size_t>(parsed) : kDefault;
+}
 
 AgenticLoop& AgenticLoop::instance() {
   static AgenticLoop loop;

@@ -35,7 +35,10 @@ class AgenticLoop {
  private:
   AgenticLoop() = default;
 
-  ThreadPool agent_step_pool_{32};
+  // HARNESS_STEP_THREADS sizes how many agents of one run can step at once.
+  static std::size_t step_threads();
+
+  ThreadPool agent_step_pool_{step_threads()};
   ThreadPool log_write_pool_{4};
   std::unique_ptr<Agent> root_agent_;
 };
