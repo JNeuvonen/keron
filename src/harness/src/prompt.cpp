@@ -18,12 +18,18 @@ std::string PromptSections::joined() const {
 // Stated by the harness rather than left to a role prompt, so an agent learns it
 // has a home even when its author forgot to say so.
 std::string environment_section(const Config& config) {
-  const auto today = std::chrono::floor<std::chrono::days>(std::chrono::system_clock::now());
+  const auto now = std::chrono::system_clock::now();
+  const auto today = std::chrono::floor<std::chrono::days>(now);
+  const std::chrono::year_month_day date{today};
+  // Spelled out as well, so that no agent or document convention can misread the day.
   std::string section = std::format(
       "<environment>\n"
-      "  today: {:%Y-%m-%d}\n"
-      "  working directory: {}\n",
-      today, config.working_dir().string());
+      "  today: {0:%Y-%m-%d} ({1}.{2}.{3}, {0:%A}, {1} {0:%B} {3})\n"
+      "  time: {4:%H:%M} UTC\n"
+      "  working directory: {5}\n",
+      today, static_cast<unsigned>(date.day()), static_cast<unsigned>(date.month()),
+      static_cast<int>(date.year()), std::chrono::floor<std::chrono::minutes>(now),
+      config.working_dir().string());
   if (!config.agent_id.empty()) {
     const std::string dir = config.agent_dir().string();
     section += std::format(
