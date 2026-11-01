@@ -6,6 +6,7 @@
 #include <iostream>
 #include <sstream>
 #include <string>
+#include <string_view>
 
 namespace {
 
@@ -29,7 +30,19 @@ std::string read_task(int argc, char** argv) {
 int main(int argc, char** argv) {
   if (argc < 2) {
     std::cerr << "usage: harness <run.json> [task]\n"
-              << "       echo <task> | harness <run.json>\n";
+              << "       echo <task> | harness <run.json>\n"
+              << "       harness --check <run.json>\n";
+    return 2;
+  }
+
+  if (std::string_view(argv[1]) == "--check") {
+    if (argc != 3) {
+      std::cerr << "usage: harness --check <run.json>\n";
+      return 2;
+    }
+    const auto checked = Harness::load_config(argv[2]);
+    if (checked) return 0;
+    std::cerr << "harness: " << checked.error().message << '\n';
     return 2;
   }
 

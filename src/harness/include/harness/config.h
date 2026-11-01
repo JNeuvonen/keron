@@ -211,6 +211,10 @@ struct Budget {
 
   // Optional, and the unit that actually matters. Zero means unset.
   double usd = 0.0;
+
+  // Total seconds the sleep tool may wait in one run. Negative means no cap. A run
+  // that serves someone waiting sets this, so a model can never sit out its budget.
+  double sleep_seconds = -1.0;
 };
 
 struct Config {
@@ -329,7 +333,7 @@ inline void to_json(nlohmann::json& j, const ToolSpec& tool) {
   if (!tool.agent.empty()) j["agent"] = tool.agent;
 }
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_ONLY_SERIALIZE(Budget, tokens, wall_clock_seconds, max_turns,
-                                                  usd);
+                                                  usd, sleep_seconds);
 
 inline void to_json(nlohmann::json& j, const Config& config) {
   j = {{"model", config.model},

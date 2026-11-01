@@ -131,6 +131,7 @@ class Agent {
   std::vector<ChatMessage> transcript_;
   std::vector<std::unique_ptr<Agent>> subagents_;
   std::vector<InFlightTool> in_flight_tools_;
+  double slept_seconds_ = 0;
 
   // Pictures from the current tool group, held until every call in it is answered:
   // a user message between two tool results is a malformed conversation.

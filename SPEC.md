@@ -42,6 +42,7 @@ it does not need a machine-specific prefix. A relative path is rejected.
 | `env` | object | no | live | Values handed to tools that ask for them. See below. |
 | `budget.tokens` | int | yes | parsed | Checked before the call that would spend them. |
 | `budget.usd` | number | no | parsed | The unit that actually matters; needs a price table to enforce. |
+| `budget.sleep_seconds` | number | no | live | Total seconds `sleep` may wait in one run, across all calls. Omit for no cap. 0 keeps the required tool but makes every wait fail at once, so a run serving someone waiting cannot sit idle. |
 | `budget.wall_clock_seconds` | int | no | live | Omit or 0 for no cap. A run waiting costs nothing; turns, tokens and usd bound what it spends. |
 | `budget.max_turns` | int | no | live | Omit or 0 for no cap — then a tool must set `ends_loop`. Also accepted top-level as `max_turns`. |
 | `tools[]` | array | yes | live | At least one. |

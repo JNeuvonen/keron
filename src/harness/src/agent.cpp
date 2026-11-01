@@ -262,10 +262,17 @@ void Agent::dispatch_tools(const std::vector<ToolCall>& calls) {
         tool.finished = true;
       } else {
         const double seconds = call.arguments.at("seconds").get<double>();
+        const double cap = config_.budget.sleep_seconds;
         if (seconds < 0) {
           tool.content = "sleep requires a non-negative seconds number";
           tool.finished = true;
+        } else if (cap >= 0 && slept_seconds_ + seconds > cap) {
+          tool.content = "sleep is not available: nothing will change while you wait. "
+                         "Do what you can now and end the run.";
+          tool.failed = true;
+          tool.finished = true;
         } else {
+          slept_seconds_ += seconds;
           tool.sleep_seconds = seconds;
           tool.sleep_until =
               std::chrono::steady_clock::now() +
