@@ -575,7 +575,7 @@ std::expected<Config, ConfigError> load_config_within(
 
   const auto budget = document.value("budget", nlohmann::json::object());
   static const std::set<std::string> kBudgetKeys{"tokens", "usd", "wall_clock_seconds", "max_turns",
-                                                 "sleep_seconds"};
+                                                 "sleep_seconds", "sleep_call_seconds"};
   if (const auto problem = unknown_key(budget, kBudgetKeys, "budget")) return fail(*problem);
   config.budget.usd = budget.value("usd", 0.0);
   if (config.budget.usd < 0.0) return fail("budget.usd cannot be negative");
@@ -583,6 +583,7 @@ std::expected<Config, ConfigError> load_config_within(
   config.budget.tokens = budget.value("tokens", std::int64_t{0});
   config.budget.wall_clock_seconds = budget.value("wall_clock_seconds", std::int64_t{0});
   config.budget.sleep_seconds = budget.value("sleep_seconds", -1.0);
+  config.budget.sleep_call_seconds = budget.value("sleep_call_seconds", -1.0);
   if (config.budget.max_turns == 0) config.budget.max_turns = document.value("max_turns", 0);
   if (config.budget.tokens <= 0) return fail("budget.tokens must be positive");
   if (config.budget.wall_clock_seconds < 0) return fail("budget.wall_clock_seconds cannot be negative");

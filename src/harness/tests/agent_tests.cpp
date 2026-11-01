@@ -412,6 +412,17 @@ void the_sleep_budget_refuses_a_wait() {
   check::expect_eq(agent.stop_reason(), std::string("ends_loop"), "the run ended instead of waiting an hour");
 }
 
+void one_sleep_call_cannot_exceed_its_cap() {
+  ScriptedModel model({tool_reply("[" + sleep_call("s1", 3600) + "]"), finish_task_and_quit_reply()});
+  Config config = load_into_temp_home();
+  model.point(config);
+  config.budget.sleep_call_seconds = 60;
+
+  Agent agent(config, config.agent_role, "do the thing");
+  run_until_stop(agent);
+  check::expect_eq(agent.stop_reason(), std::string("ends_loop"), "the long sleep was refused");
+}
+
 void echo_and_sleep_sit_together() {
   ScriptedModel model({tool_reply("[" + echo_call("c1", 1) + "," + sleep_call("s1", 0) + "]"),
                        finish_task_and_quit_reply()});
@@ -1400,6 +1411,7 @@ int main() {
   exec_and_ends_loop_runs_then_stops();
   parallel_calls_sit_on_the_agent_together();
   the_sleep_budget_refuses_a_wait();
+  one_sleep_call_cannot_exceed_its_cap();
   echo_and_sleep_sit_together();
   sleep_waits_the_requested_duration();
   sleep_rejects_a_bad_seconds();

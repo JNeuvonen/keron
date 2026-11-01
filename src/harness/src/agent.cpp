@@ -266,8 +266,12 @@ void Agent::dispatch_tools(const std::vector<ToolCall>& calls) {
         if (seconds < 0) {
           tool.content = "sleep requires a non-negative seconds number";
           tool.finished = true;
+        } else if (const double most = config_.budget.sleep_call_seconds; most >= 0 && seconds > most) {
+          tool.content = "sleep refused: one call may wait at most " + std::to_string(int(most)) + " seconds";
+          tool.failed = true;
+          tool.finished = true;
         } else if (cap >= 0 && slept_seconds_ + seconds > cap) {
-          tool.content = "sleep is not available: nothing will change while you wait. "
+          tool.content = "sleep refused: this run has used its waiting time. "
                          "Do what you can now and end the run.";
           tool.failed = true;
           tool.finished = true;

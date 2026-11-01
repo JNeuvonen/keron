@@ -215,6 +215,8 @@ struct Budget {
   // Total seconds the sleep tool may wait in one run. Negative means no cap. A run
   // that serves someone waiting sets this, so a model can never sit out its budget.
   double sleep_seconds = -1.0;
+  // The longest one sleep call may ask for. Negative means no cap.
+  double sleep_call_seconds = -1.0;
 };
 
 struct Config {
@@ -333,7 +335,7 @@ inline void to_json(nlohmann::json& j, const ToolSpec& tool) {
   if (!tool.agent.empty()) j["agent"] = tool.agent;
 }
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_ONLY_SERIALIZE(Budget, tokens, wall_clock_seconds, max_turns,
-                                                  usd, sleep_seconds);
+                                                  usd, sleep_seconds, sleep_call_seconds);
 
 inline void to_json(nlohmann::json& j, const Config& config) {
   j = {{"model", config.model},
