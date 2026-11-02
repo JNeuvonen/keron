@@ -144,6 +144,7 @@ class Agent {
   std::atomic<bool> halted_{false};
   std::string stop_reason_;
   std::string result_;
+  bool ending_ = false;
 
   int turns_ = 0;
 

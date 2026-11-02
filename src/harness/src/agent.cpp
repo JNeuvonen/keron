@@ -499,7 +499,6 @@ bool Agent::deliver_messages() {
 }
 
 void Agent::step_agent() {
-  bool ends = false;
   for (std::size_t i = 0; i < in_flight_tools_.size();) {
     InFlightTool& tool = in_flight_tools_[i];
     if (!tool.finished) {
@@ -516,13 +515,17 @@ void Agent::step_agent() {
     // and can try again, exactly as with any other tool failure. Ending here
     // would report success while the work it was supposed to do did not happen.
     if (tool.ends_loop && !tool.failed) {
-      ends = true;
+      ending_ = true;
       result_ = tool.content;
+    } else if (tool.failed) {
+      ending_ = false;
     }
     in_flight_tools_.erase(in_flight_tools_.begin() + i);
     if (halted()) return;
   }
-  if (ends) {
+  // An ending call beside other calls waits for them: halting now would drop
+  // their work, and a sibling that fails hands the model its error instead.
+  if (ending_ && in_flight_tools_.empty()) {
     halt("ends_loop");
     return;
   }

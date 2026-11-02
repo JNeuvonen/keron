@@ -367,6 +367,23 @@ void exec_and_ends_loop_runs_then_stops() {
   check::expect(saw_echo, "result is on the transcript before the stop");
 }
 
+void finish_beside_a_running_tool_waits_for_it() {
+  ScriptedModel model({tool_reply("[" + echo_call("c1", 5) +
+                                  R"(,{"id":"done","type":"function","function":{"name":"finish_task_and_quit","arguments":"{}"}}])")});
+  Config config = load_into_temp_home();
+  model.point(config);
+
+  Agent agent(config, config.agent_role, "do the thing");
+  run_until_stop(agent);
+
+  check::expect_eq(agent.stop_reason(), std::string("ends_loop"), "the run still ends");
+  bool saw_echo = false;
+  for (const ChatMessage& message : agent.transcript()) {
+    if (message.role == "tool" && message.tool_call_id == "c1") saw_echo = true;
+  }
+  check::expect(saw_echo, "the sibling ran to completion before the stop");
+}
+
 void parallel_calls_sit_on_the_agent_together() {
   ScriptedModel model({tool_reply("[" + echo_call("c1", 1) + "," + echo_call("c2", 2) + "]"),
                        finish_task_and_quit_reply()});
@@ -1409,6 +1426,7 @@ int main() {
   an_echo_tool_call_runs_the_fixture_script();
   finish_task_and_quit_stops_without_a_child();
   exec_and_ends_loop_runs_then_stops();
+  finish_beside_a_running_tool_waits_for_it();
   parallel_calls_sit_on_the_agent_together();
   the_sleep_budget_refuses_a_wait();
   one_sleep_call_cannot_exceed_its_cap();
