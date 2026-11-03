@@ -94,6 +94,12 @@ class Agent {
     std::string content;
     std::vector<std::string> images;
     bool finished = false;
+    std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
+
+    // Its call was answered as running in the background so a message could get a
+    // turn. The result arrives later as a message of its own.
+    bool backgrounded = false;
+    bool answered = false;
 
     // A tool that ends the run must have succeeded at it. A checkpoint that
     // silently did not happen is worse than one that failed loudly.
@@ -108,6 +114,9 @@ class Agent {
   std::int64_t measured_tokens(const nlohmann::json& tools) const;
   void calibrate(std::int64_t counted, const ChatResponse& response);
   void collect_finished_tools();
+  bool background_slow_tools();
+  bool has_unanswered_calls() const;
+  void deliver_background_results();
   void dispatch_tools(const std::vector<ToolCall>& calls);
   void start_subagent(InFlightTool& tool, const ToolSpec& spec, const ToolCall& call);
   void push_message(ChatMessage message);
@@ -131,6 +140,7 @@ class Agent {
   std::vector<ChatMessage> transcript_;
   std::vector<std::unique_ptr<Agent>> subagents_;
   std::vector<InFlightTool> in_flight_tools_;
+  std::vector<InFlightTool> background_results_;  // finished in the background, not yet shown
   double slept_seconds_ = 0;
 
   // Pictures from the current tool group, held until every call in it is answered:

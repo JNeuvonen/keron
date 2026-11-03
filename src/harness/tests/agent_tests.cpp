@@ -8,6 +8,7 @@
 #include <httplib.h>
 
 #include <algorithm>
+#include <atomic>
 
 #include <chrono>
 #include <cmath>
@@ -130,12 +131,14 @@ struct ScriptedModel {
   std::vector<std::string> replies;
   std::vector<std::string> requests;
   std::size_t next = 0;
+  std::atomic<std::size_t> served{0};
   std::thread serving;
   int port = 0;
 
   explicit ScriptedModel(std::vector<std::string> bodies) : replies(std::move(bodies)) {
     server.Post("/v1/chat/completions", [this](const httplib::Request& req, httplib::Response& res) {
       requests.push_back(req.body);
+      ++served;
       const std::string body = next < replies.size() ? replies[next++] : finish_task_and_quit_reply();
       res.set_content(body, "application/json");
     });
@@ -1362,6 +1365,57 @@ void a_message_no_turn_answered_waits_for_the_next_run() {
                 "so the message is still new, for the run that will answer it");
 }
 
+std::string slow_call(const std::string& id, double seconds) {
+  return R"({"id":")" + id +
+         R"(","type":"function","function":{"name":"slow","arguments":"{\"seconds\":)" +
+         std::to_string(seconds) + R"(}"}})";
+}
+
+void a_message_gets_a_turn_while_a_slow_tool_runs() {
+  ScriptedModel model({tool_reply("[" + slow_call("slow1", 4) + "]"),
+                       tool_reply("[" + echo_call("reply1", 1) + "]"),
+                       finish_task_and_quit_reply(), finish_task_and_quit_reply()});
+  Config config = persistent_agent(model, "background");
+  config.background_after_seconds = 0.5;
+  Inbox::create(config.agent_dir() / "inbox");
+
+  const auto started = std::chrono::steady_clock::now();
+  std::chrono::steady_clock::duration answered{};
+  std::thread sender([&] {
+    std::this_thread::sleep_for(std::chrono::milliseconds(800));
+    leave_message(config, "0004-owner", "owner", "are you still there?");
+    while (model.served.load() < 2) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    answered = std::chrono::steady_clock::now() - started;
+  });
+  const RunOutcome outcome = AgenticLoop::instance().run_agent(config, "book the quarter");
+  sender.join();
+
+  check::expect_eq(outcome.stop_reason, std::string("ends_loop"), "the run finishes");
+  check::expect(answered < std::chrono::seconds(3), "the message gets a turn long before the tool ends");
+  const auto& transcript = AgenticLoop::instance().root().transcript();
+  check::expect(tool_content(transcript, "slow1").find("\"running_in_background\":true") != std::string::npos,
+                "the slow call is answered as running: " + tool_content(transcript, "slow1"));
+  check::expect(model.requests.size() == 4, "the ending waits for the tool and shows its result first");
+  if (model.requests.size() < 4) return;
+  check::expect(model.requests[1].find("are you still there?") != std::string::npos,
+                "the second request carries the message");
+  const std::string late = model.requests[3];
+  check::expect(late.find("ran in the background") != std::string::npos &&
+                    late.find("slow1") != std::string::npos && late.find("done_after") != std::string::npos,
+                "the result arrives later under its call id");
+}
+
+void without_a_message_a_slow_tool_is_waited_for() {
+  ScriptedModel model({tool_reply("[" + slow_call("slow2", 1) + "]"), finish_task_and_quit_reply()});
+  Config config = persistent_agent(model, "patient");
+  config.background_after_seconds = 0.2;
+  const RunOutcome outcome = AgenticLoop::instance().run_agent(config, "book");
+  check::expect_eq(outcome.stop_reason, std::string("ends_loop"), "the run finishes");
+  const auto& transcript = AgenticLoop::instance().root().transcript();
+  check::expect(tool_content(transcript, "slow2").find("done_after") != std::string::npos,
+                "nobody waiting, so the call is answered by its result");
+}
+
 void termination_stops_a_run_as_resumable() {
   ScriptedModel model({tool_reply("[" + sleep_call("s1", 30) + "]")});
   Config config = persistent_agent(model, "stopped");
@@ -1457,6 +1511,8 @@ int main() {
   a_waiting_message_reaches_the_model_before_its_first_turn();
   a_message_cuts_a_sleep_short_and_is_delivered();
   a_message_no_turn_answered_waits_for_the_next_run();
+  a_message_gets_a_turn_while_a_slow_tool_runs();
+  without_a_message_a_slow_tool_is_waited_for();
   termination_stops_a_run_as_resumable();
   a_model_repeating_the_same_calls_is_stopped();
   a_picture_follows_the_whole_tool_group();

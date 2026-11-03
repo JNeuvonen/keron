@@ -271,6 +271,10 @@ struct Config {
   // the field keeps the audit trail. false skips creating the directory at all.
   bool logging = true;
 
+  // When a message arrives and a tool has been running this long, its call is answered
+  // as running in the background and the model gets a turn. Negative means never.
+  double background_after_seconds = -1.0;
+
   std::filesystem::path base_dir;  // directory holding the config file
 
   const ToolSpec* find_tool(std::string_view name) const;
@@ -349,6 +353,7 @@ inline void to_json(nlohmann::json& j, const Config& config) {
        {"budget", config.budget},
        {"tools", config.tools},
        {"logging", config.logging},
+       {"background_after_seconds", config.background_after_seconds},
        {"base_dir", config.base_dir.string()}};
 }
 

@@ -37,6 +37,17 @@
       ]
     },
     {
+      "name": "slow",
+      "description": "fixture tool slow",
+      "input_schema": {
+        "type": "object"
+      },
+      "exec": [
+        "python",
+        "${HARNESS_HOME}/tools/slow_tool.py"
+      ]
+    },
+    {
       "name": "noisy",
       "description": "fixture tool noisy",
       "input_schema": {

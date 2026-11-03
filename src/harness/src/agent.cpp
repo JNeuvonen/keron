@@ -236,17 +236,61 @@ void Agent::collect_finished_tools() {
       continue;
     }
     if (tool.sleep_until) {
+      const bool background_done = std::any_of(
+          in_flight_tools_.begin(), in_flight_tools_.end(),
+          [](const InFlightTool& other) { return other.answered && other.finished; });
       if (now >= *tool.sleep_until) {
         tool.content = nlohmann::json{{"slept", tool.sleep_seconds}}.dump();
         tool.finished = true;
-      } else if (inbox_has_new()) {
+      } else if (background_done || inbox_has_new()) {
         const double left = std::chrono::duration<double>(*tool.sleep_until - now).count();
         tool.content = nlohmann::json{{"slept", tool.sleep_seconds - left},
-                                      {"woken_by", "message"}}.dump();
+                                      {"woken_by", background_done ? "background_result" : "message"}}.dump();
         tool.finished = true;
       }
     }
   }
+}
+
+// Someone waiting must not wait for a slow tool. A message lets every call that has
+// run past the threshold be answered as still running, so the model gets a turn; the
+// tool keeps running and its result follows as a message. Ending and sleeping calls
+// are left alone: one finishes the run, the other already wakes on a message.
+bool Agent::background_slow_tools() {
+  if (config_.background_after_seconds < 0 || !inbox_has_new()) return false;
+  const auto now = std::chrono::steady_clock::now();
+  const auto after = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+      std::chrono::duration<double>(config_.background_after_seconds));
+  bool any = false;
+  for (InFlightTool& tool : in_flight_tools_) {
+    if (tool.finished || tool.backgrounded || tool.ends_loop || tool.sleep_until) continue;
+    if (now - tool.started >= after) {
+      tool.backgrounded = true;
+      any = true;
+    }
+  }
+  return any;
+}
+
+bool Agent::has_unanswered_calls() const {
+  return std::any_of(in_flight_tools_.begin(), in_flight_tools_.end(),
+                     [](const InFlightTool& tool) { return !tool.answered; });
+}
+
+void Agent::deliver_background_results() {
+  if (background_results_.empty()) return;
+  std::string text = "Results of calls that ran in the background:";
+  for (InFlightTool& tool : background_results_) {
+    text += "\n\n" + tool.name + " (call_id " + tool.tool_call_id + ")" + (tool.failed ? ", failed" : "") +
+            ":\n" + tool.content;
+    if (!tool.images.empty()) {
+      pending_image_sources_ += (pending_image_sources_.empty() ? "" : ", ") + tool.name + " (" +
+                                tool.tool_call_id + "): " + std::to_string(tool.images.size());
+      pending_images_.insert(pending_images_.end(), tool.images.begin(), tool.images.end());
+    }
+  }
+  background_results_.clear();
+  push_message(ChatMessage{"user", text, {}, {}, {}});
 }
 
 void Agent::dispatch_tools(const std::vector<ToolCall>& calls) {
@@ -464,7 +508,9 @@ void Agent::run_step() {
   for (const InFlightTool& tool : in_flight_tools_) {
     if (tool.finished) any_finished = true;
   }
-  if (!in_flight_tools_.empty() && !any_finished) {
+  const bool unanswered = has_unanswered_calls();
+  const bool backgrounded = unanswered && background_slow_tools();
+  if (!in_flight_tools_.empty() && !any_finished && !backgrounded && (unanswered || ending_)) {
     halt_if_over_budget();
     done();
     return;
@@ -502,7 +548,20 @@ void Agent::step_agent() {
   for (std::size_t i = 0; i < in_flight_tools_.size();) {
     InFlightTool& tool = in_flight_tools_[i];
     if (!tool.finished) {
+      if (tool.backgrounded && !tool.answered) {
+        push_message(ChatMessage{"tool",
+                                 nlohmann::json{{"running_in_background", true},
+                                                {"call_id", tool.tool_call_id}}.dump(),
+                                 {}, {}, tool.tool_call_id});
+        tool.answered = true;
+        if (halted()) return;
+      }
       ++i;
+      continue;
+    }
+    if (tool.answered) {
+      background_results_.push_back(std::move(tool));
+      in_flight_tools_.erase(in_flight_tools_.begin() + i);
       continue;
     }
     push_message(ChatMessage{"tool", tool.content, {}, {}, tool.tool_call_id});
@@ -525,15 +584,25 @@ void Agent::step_agent() {
   }
   // An ending call beside other calls waits for them: halting now would drop
   // their work, and a sibling that fails hands the model its error instead.
-  if (ending_ && in_flight_tools_.empty()) {
-    halt("ends_loop");
-    return;
+  // Calls still running in the background are waited for too, and a result that
+  // arrives after the model chose to end is shown to it before the run ends.
+  const bool unanswered = has_unanswered_calls();
+  if (ending_ && !unanswered) {
+    if (!in_flight_tools_.empty()) return;
+    if (background_results_.empty()) {
+      halt("ends_loop");
+      return;
+    }
+    ending_ = false;
   }
 
   // Every tool call in a group must be answered before the next request. Sending
   // one while a sibling is still running leaves an unanswered tool_call_id, and
   // the provider rejects the whole conversation rather than the missing part.
-  if (!in_flight_tools_.empty()) return;
+  if (unanswered) return;
+
+  deliver_background_results();
+  if (halted()) return;
 
   if (!pending_images_.empty()) {
     ChatMessage pictures{"user", "Images returned by " + pending_image_sources_ + ".", {}, {}, {}};

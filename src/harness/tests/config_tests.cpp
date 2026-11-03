@@ -74,7 +74,7 @@ void the_fixture_config_loads() {
     check::expect_eq(config->model.wire_model_id, std::string("test-model"),
                      "the wire id is what goes on the wire");
   }
-  check::expect_eq(config->tools.size(), std::size_t{9}, "all tools parsed");
+  check::expect_eq(config->tools.size(), std::size_t{10}, "all tools parsed");
   check::expect(!config->role_prompt.empty(), "the role prompt was read, not just located");
   check::expect_eq(config->agent_role, std::string("test"), "named as a role");
 
@@ -320,6 +320,18 @@ void logging_defaults_on_and_can_be_turned_off() {
   const auto bad = load_config_in_home(write_variant(
       "logging_string", base_config(script_tool("a", "echo_tool.py"), ",\"logging\":\"off\"")));
   check::expect(!bad.has_value(), "a non-boolean logging value is rejected");
+}
+
+void backgrounding_is_off_unless_asked_for() {
+  const auto omitted = load_config_in_home(write_variant(
+      "background_omitted", base_config(script_tool("a", "echo_tool.py"))));
+  check::expect(omitted.has_value() && omitted->background_after_seconds < 0, "no config, no backgrounding");
+  const auto set = load_config_in_home(write_variant(
+      "background_set", base_config(script_tool("a", "echo_tool.py"), ",\"background_after_seconds\":10")));
+  check::expect(set.has_value() && set->background_after_seconds == 10, "a threshold is read");
+  const auto bad = load_config_in_home(write_variant(
+      "background_negative", base_config(script_tool("a", "echo_tool.py"), ",\"background_after_seconds\":-1")));
+  check::expect(!bad.has_value(), "a negative threshold is rejected");
 }
 
 void schema_and_allowlist_rules_hold() {
@@ -826,6 +838,7 @@ int main() {
   the_shipped_example_spec_is_valid();
   unknown_fields_are_rejected();
   logging_defaults_on_and_can_be_turned_off();
+  backgrounding_is_off_unless_asked_for();
   schema_and_allowlist_rules_hold();
   an_unset_turn_cap_requires_a_terminating_tool();
   an_inert_tool_is_rejected();

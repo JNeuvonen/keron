@@ -492,7 +492,7 @@ std::expected<Config, ConfigError> load_config_within(
   static const std::set<std::string> kTopLevel{
       "model", "agent_role", "agent_id",
       "context", "compaction", "retry", "executables", "env", "budget", "max_turns",
-      "tools", "logging"};
+      "tools", "logging", "background_after_seconds"};
   if (const auto problem = unknown_key(document, kTopLevel, "config")) return fail(*problem);
 
   Config config;
@@ -549,6 +549,14 @@ std::expected<Config, ConfigError> load_config_within(
   if (document.contains("logging")) {
     if (!document["logging"].is_boolean()) return fail("logging must be a boolean");
     config.logging = document["logging"].get<bool>();
+  }
+
+  if (document.contains("background_after_seconds")) {
+    const auto& value = document["background_after_seconds"];
+    if (!value.is_number() || value.get<double>() < 0) {
+      return fail("background_after_seconds must be a non-negative number");
+    }
+    config.background_after_seconds = value.get<double>();
   }
 
   if (document.contains("env")) {

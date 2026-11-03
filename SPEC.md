@@ -48,6 +48,7 @@ it does not need a machine-specific prefix. A relative path is rejected.
 | `budget.max_turns` | int | no | live | Omit or 0 for no cap — then a tool must set `ends_loop`. Also accepted top-level as `max_turns`. |
 | `tools[]` | array | yes | live | At least one. |
 | `logging` | bool | no | live | Write `transcript.jsonl` under `runs/`. Default `true`. `false` skips creating the run directory. |
+| `background_after_seconds` | number | no | live | When an inbox message arrives, a call running at least this long is answered as running in the background so the message gets a turn. Omit to always wait. See **Background calls** under `agent_id`. |
 
 **Status** — `live` means the loader uses it today and the loop consumes it;
 `parsed` means it is validated and available on `Config` but nothing consumes it
@@ -190,6 +191,15 @@ consumer's knowledge, so the harness provides only what a tool cannot:
   Bodies over 32,000 characters are cut, with a note. Sending is the consumer's:
   a tool that writes the file is all it takes. So is waking an agent that is not
   running, since no harness process exists to notice.
+- **Background calls.** With `background_after_seconds` set, a message never
+  waits behind a slow tool. When one arrives and a call has run at least that
+  long, the call is answered `{"running_in_background": true, "call_id": "…"}`
+  and the model gets its turn. The tool keeps running; once the current group of
+  calls is answered, its result is added as a user message naming the tool and
+  its `call_id`. A `sleep` ends early when such a result arrives. An ending call
+  waits for calls still in the background, and a result that arrives after it
+  is shown to the model, which decides again. Ending calls and `sleep` are never
+  backgrounded.
 - **One run at a time.** The home is locked for the length of the run. A second
   run of the same `agent_id`, from any process, stops before doing anything with
   `agent_busy` and exit code `4`.
