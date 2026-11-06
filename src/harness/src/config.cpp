@@ -275,6 +275,19 @@ std::expected<ToolSpec, std::string> parse_tool(const nlohmann::json& entry,
     auto expanded = expand_path(tool.agent, home);
     if (!expanded) return std::unexpected("tool '" + tool.name + "' agent " + expanded.error());
     tool.agent = std::move(*expanded);
+    const std::string file = std::filesystem::path(tool.agent).filename().string();
+    const auto open = file.find('{');
+    const auto close = file.find('}');
+    if (open != std::string::npos || close != std::string::npos) {
+      if (open == std::string::npos || close == std::string::npos || close < open ||
+          file.find_first_of("{}", close + 1) != std::string::npos) {
+        return std::unexpected("tool '" + tool.name + "' agent file name may hold one {argument}: " + file);
+      }
+      tool.agent_argument = file.substr(open + 1, close - open - 1);
+    }
+    if (std::filesystem::path(tool.agent).parent_path().string().find_first_of("{}") != std::string::npos) {
+      return std::unexpected("tool '" + tool.name + "' agent may pick by argument only in its file name");
+    }
   }
   return tool;
 }
@@ -343,6 +356,18 @@ std::optional<std::string> validate_tool(const ToolSpec& tool,
     // Starting a child that ends the parent would throw the child's answer away.
     if (tool.ends_loop) return where + " starts an agent, so it cannot set ends_loop";
     if (!tool.env.empty()) return where + " starts an agent; the agent's own spec names its env";
+    if (!tool.agent_argument.empty()) {
+      const auto& schema = tool.input_schema;
+      const bool required = schema.contains("required") && schema["required"].is_array() &&
+                            std::find(schema["required"].begin(), schema["required"].end(),
+                                      tool.agent_argument) != schema["required"].end();
+      const bool text = schema.contains("properties") && schema["properties"].contains(tool.agent_argument) &&
+                        schema["properties"][tool.agent_argument].value("type", "") == "string";
+      if (!is_safe_name(tool.agent_argument) || !required || !text) {
+        return where + " picks its agent by '{" + tool.agent_argument +
+               "}', which must be a required string property of input_schema";
+      }
+    }
   }
 
   if (tool.name == "sleep") {
@@ -371,24 +396,56 @@ std::expected<Config, ConfigError> load_config_within(
 // A child spec is validated as fully as the root, before the root spends anything:
 // a subagent that cannot start is the same failure as a tool that cannot, found
 // later and after paying for the turns that led to it.
+std::expected<std::shared_ptr<Config>, std::string> load_child(const std::string& path,
+                                                               const std::string& where,
+                                                               const std::filesystem::path& home,
+                                                               std::vector<std::filesystem::path>& loading) {
+  std::error_code code;
+  const std::filesystem::path spec = std::filesystem::canonical(path, code);
+  if (code) return std::unexpected(where + " spec does not exist: " + path);
+  if (std::find(loading.begin(), loading.end(), spec) != loading.end()) {
+    return std::unexpected(where + " " + spec.string() + " is already being loaded; agents cannot start "
+                           "themselves, directly or through another agent");
+  }
+  auto child = load_config_within(spec, home, loading);
+  if (!child) return std::unexpected(where + " " + spec.string() + ": " + child.error().message);
+  if (!child->agent_id.empty()) {
+    return std::unexpected(where + " " + spec.string() + " declares agent_id; a subagent lives inside its "
+                           "parent's run and has no home of its own");
+  }
+  return std::make_shared<Config>(std::move(*child));
+}
+
+// A pattern loads every spec it matches now, so a call can only ever pick one
+// that was checked; a pattern matching nothing is a tool that could never work.
 std::optional<std::string> load_agent(ToolSpec& tool, const std::filesystem::path& home,
                                       std::vector<std::filesystem::path>& loading) {
   const std::string where = "tool '" + tool.name + "' agent";
+  if (tool.agent_argument.empty()) {
+    auto child = load_child(tool.agent, where, home, loading);
+    if (!child) return child.error();
+    tool.agent = std::filesystem::canonical(tool.agent).string();
+    tool.agent_config = std::move(*child);
+    return std::nullopt;
+  }
+  const std::filesystem::path pattern(tool.agent);
+  const std::string file = pattern.filename().string();
+  const std::string prefix = file.substr(0, file.find('{'));
+  const std::string suffix = file.substr(file.find('}') + 1);
   std::error_code code;
-  const std::filesystem::path spec = std::filesystem::canonical(tool.agent, code);
-  if (code) return where + " spec does not exist: " + tool.agent;
-  if (std::find(loading.begin(), loading.end(), spec) != loading.end()) {
-    return where + " " + spec.string() + " is already being loaded; agents cannot start "
-                   "themselves, directly or through another agent";
+  for (const auto& entry : std::filesystem::directory_iterator(pattern.parent_path(), code)) {
+    const std::string name = entry.path().filename().string();
+    if (name.size() <= prefix.size() + suffix.size() || !name.starts_with(prefix) || !name.ends_with(suffix)) {
+      continue;
+    }
+    const std::string value = name.substr(prefix.size(), name.size() - prefix.size() - suffix.size());
+    if (!is_safe_name(value)) continue;
+    auto child = load_child(entry.path().string(), where, home, loading);
+    if (!child) return child.error();
+    tool.agent_choices.emplace(value, std::move(*child));
   }
-  auto child = load_config_within(spec, home, loading);
-  if (!child) return where + " " + spec.string() + ": " + child.error().message;
-  if (!child->agent_id.empty()) {
-    return where + " " + spec.string() + " declares agent_id; a subagent lives inside its "
-                   "parent's run and has no home of its own";
-  }
-  tool.agent = spec.string();
-  tool.agent_config = std::make_shared<Config>(std::move(*child));
+  if (code) return where + " directory cannot be read: " + pattern.parent_path().string();
+  if (tool.agent_choices.empty()) return where + " pattern matches no spec: " + tool.agent;
   return std::nullopt;
 }
 

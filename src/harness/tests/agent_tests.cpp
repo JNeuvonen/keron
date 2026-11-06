@@ -1074,6 +1074,61 @@ void a_subagent_answers_with_its_ending_call() {
   check::expect_eq(seqs.size(), lines.size(), "and no two lines share a sequence number");
 }
 
+// A call naming no loaded choice is told which exist; one naming a choice runs it.
+void a_call_picks_its_subagent_by_value() {
+  ScriptedModel model({
+      tool_reply(R"([{"id":"x1","type":"function","function":{"name":"ask","arguments":"{\"repo\":\"missing\"}"}},)"
+                 R"({"id":"x2","type":"function","function":{"name":"ask","arguments":"{\"repo\":\"../b\"}"}}])"),
+      tool_reply(R"([{"id":"k1","type":"function","function":{"name":"ask","arguments":"{\"repo\":\"b\"}"}}])"),
+      tool_reply(R"([{"id":"c1","type":"function","function":{"name":"finish_task_and_quit",)"
+                 R"("arguments":"{\"answer\":\"from b\"}"}}])"),
+      finish_task_and_quit_reply(),
+  });
+  const auto directory = std::filesystem::temp_directory_path() / "genericharness_agent_tests" / "picked";
+  std::filesystem::remove_all(directory);
+  std::filesystem::create_directories(directory);
+  const std::string endpoint =
+      R"({"id":"test","base_url":"http://localhost:1/v1","wire_model_id":"m",)"
+      R"("api_key_env":"HARNESS_TEST_KEY","context_tokens":100000})";
+  const std::string primitives =
+      R"({"name":"sleep","description":"pause"},)"
+      R"({"name":"finish_task_and_quit","description":"answer","ends_loop":true})";
+  for (const std::string name : {"a", "b"}) {
+    std::ofstream(directory / (name + ".json"))
+        << R"({"model":)" << endpoint << R"(,"agent_role":"test","max_turns":5,)"
+        << R"("budget":{"tokens":1000,"wall_clock_seconds":10},"tools":[)" << primitives << "]}";
+  }
+  const auto parent = directory.parent_path() / "picking_parent.json";
+  std::ofstream(parent) << R"({"model":)" << endpoint << R"(,"agent_role":"test","max_turns":5,)"
+                        << R"("budget":{"tokens":1000,"wall_clock_seconds":10},"tools":[)"
+                        << R"({"name":"ask","description":"ask","agent":")" << (directory / "{repo}.json").string()
+                        << R"(","input_schema":{"type":"object","properties":{"repo":{"type":"string"}},"required":["repo"]}},)"
+                        << primitives << "]}";
+  auto config = load_config(parent, fixtures() / "harness_home");
+  check::expect(config.has_value(), "parent spec: " + (config ? "" : config.error().message));
+  if (!config) return;
+  config->home = directory.parent_path() / "picking-home";
+  std::filesystem::remove_all(config->home);
+  std::filesystem::create_directories(config->home);
+  model.point(*config);
+  for (ToolSpec& tool : config->tools) {
+    for (auto& [value, child] : tool.agent_choices) model.point(*child);
+  }
+
+  Agent agent(*config, config->agent_role, "ask b");
+  run_until_stop(agent);
+  check::expect_eq(agent.stop_reason(), std::string("ends_loop"), "the parent finishes");
+  std::map<std::string, std::string> answers;
+  for (const ChatMessage& message : agent.transcript()) {
+    if (message.role == "tool") answers[message.tool_call_id] = message.content;
+  }
+  check::expect(answers["x1"].find("known: a, b") != std::string::npos, "an unknown value lists the choices: " + answers["x1"]);
+  check::expect(answers["x2"].find("no agent for repo") != std::string::npos, "a path is not a value: " + answers["x2"]);
+  check::expect(answers["k1"].find("from b") != std::string::npos, "a known value runs that child: " + answers["k1"]);
+  check::expect(std::filesystem::exists(agent.run_dir() / "subagents" / "ask-k1" / "transcript.jsonl"),
+                "under the parent's run");
+}
+
 // Together bills a prompt-cache hit at a fifth of a miss; charging hits as misses
 // overstated a cached run's cost several times over.
 void cached_input_is_priced_as_a_cache_hit() {
@@ -1501,6 +1556,7 @@ int main() {
   repeated_failure_stops_loudly();
   a_subagent_answers_with_its_ending_call();
   a_subagent_that_does_not_answer_fails_the_call();
+  a_call_picks_its_subagent_by_value();
   cached_input_is_priced_as_a_cache_hit();
   concurrent_writers_never_interleave();
   a_torn_line_does_not_take_the_next_with_it();

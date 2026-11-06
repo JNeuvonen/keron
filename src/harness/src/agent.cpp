@@ -339,7 +339,7 @@ void Agent::dispatch_tools(const std::vector<ToolCall>& calls) {
       tool.finished = true;
     } else {
       tool.ends_loop = spec->ends_loop;
-      if (spec->agent_config) {
+      if (spec->starts_agent()) {
         start_subagent(tool, *spec, call);
       } else if (spec->exec.empty()) {
         tool.content = call.arguments.dump();
@@ -364,7 +364,31 @@ static std::string path_safe(std::string_view text) {
 // The arguments become the child's task verbatim. The child's role prompt is what
 // says how to read them; the harness does not frame them.
 void Agent::start_subagent(InFlightTool& tool, const ToolSpec& spec, const ToolCall& call) {
-  const Config& child_config = *spec.agent_config;
+  const Config* chosen = spec.agent_config.get();
+  if (!spec.agent_argument.empty()) {
+    const auto value = call.arguments.is_object() ? call.arguments.value(spec.agent_argument, nlohmann::json())
+                                                  : nlohmann::json();
+    const auto found = value.is_string() ? spec.agent_choices.find(value.get<std::string>())
+                                         : spec.agent_choices.end();
+    if (found == spec.agent_choices.end()) {
+      std::string known;
+      std::size_t listed = 0;
+      for (const auto& [name, unused] : spec.agent_choices) {
+        (void)unused;
+        if (++listed > 20) {
+          known += ", …";
+          break;
+        }
+        known += (known.empty() ? "" : ", ") + name;
+      }
+      tool.content = "no agent for " + spec.agent_argument + " " + value.dump() + "; known: " + known;
+      tool.failed = true;
+      tool.finished = true;
+      return;
+    }
+    chosen = found->second.get();
+  }
+  const Config& child_config = *chosen;
   std::filesystem::path child_dir =
       run_dir() / "subagents" / (spec.name + "-" + path_safe(call.id));
   subagents_.push_back(std::make_unique<Agent>(child_config, child_config.agent_role,

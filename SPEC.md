@@ -523,7 +523,7 @@ the child's environment rather than fail.
 | `exec` | string[] | unless `ends_loop` | argv. See **Executables** below. |
 | `env` | string[] | no | Names pulled from the harness's own environment, for this tool only. The config's `env` arrives regardless. |
 | `max_output_bytes` | int | no | Default 1 MiB. |
-| `agent` | string | no | Path to another spec. A call starts that agent instead of a subprocess. See **Subagents**. |
+| `agent` | string | no | Path to another spec. A call starts that agent instead of a subprocess. The file name may hold one `{argument}` to pick the spec per call. See **Subagents**. |
 | `returns_images` | bool | no | The tool answers `{"content": ..., "images": [absolute paths]}`. See **Pictures** below. |
 
 **`ends_loop` is independent of having something to run.** A bare `finish_task_and_quit`
@@ -586,6 +586,26 @@ because its caller could is how a misread reaches the books.
 - **Its transcript is under the parent's run**, at
   `subagents/{tool}-{tool_call_id}/transcript.jsonl`.
 - Several calls in one reply run as concurrent children.
+
+**A call can pick its child.** When the spec's file name holds one `{argument}`,
+the call's value for that argument names the file:
+
+```json
+{ "name": "ask_repo", "description": "Ask the agent that knows one repository.",
+  "input_schema": { "type": "object", "properties": { "repo": { "type": "string" },
+                    "question": { "type": "string" } }, "required": ["repo", "question"] },
+  "agent": "${HARNESS_HOME}/agents/repos/{repo}.json" }
+```
+
+- The argument must be a required string property of the tool's schema.
+- Every file the pattern matches is a choice, loaded and validated at start like
+  any child. A pattern matching nothing is rejected: the tool could never work.
+- A call whose value is not one of those choices fails, naming the ones that
+  exist. Values are file names, never paths, so a model cannot reach outside
+  the directory.
+- The consumer decides what the choices are by writing the files before the run.
+  Each carries its own credentials, so which child a call may start is settled by
+  what is on disk, not by what the model asks for.
 
 Every child spec is loaded and validated with the root, recursively, before the
 first token. A spec that starts itself, directly or through another, is rejected.

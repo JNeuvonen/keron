@@ -723,6 +723,53 @@ void a_broken_subagent_stops_the_parent_loading() {
   check::expect(!load_config(missing, test_home()).has_value(), "a missing spec fails");
 }
 
+// A call can pick its child by an argument; every spec it could pick is loaded
+// and checked now, and nothing outside the pattern's directory can be named.
+std::string picking_tool(const std::filesystem::path& pattern, const std::string& schema) {
+  return "{\"name\":\"ask\",\"description\":\"d\",\"agent\":\"" + pattern.string() +
+         "\",\"input_schema\":" + schema + "}";
+}
+
+void a_call_picks_its_subagent_by_an_argument() {
+  const auto directory = std::filesystem::temp_directory_path() / "genericharness_tests" / "picked";
+  std::filesystem::remove_all(directory);
+  std::filesystem::create_directories(directory);
+  std::ofstream(directory / "repo-a.json") << base_config(script_tool("echo", "echo_tool.py"));
+  std::ofstream(directory / "repo-b.json") << base_config(script_tool("other", "echo_tool.py"));
+  std::ofstream(directory / "notes.txt") << "not a spec";
+  const std::string schema =
+      R"({"type":"object","properties":{"repo":{"type":"string"}},"required":["repo"]})";
+  const auto parent = write_variant("picking_parent", base_config(picking_tool(directory / "repo-{repo}.json", schema)));
+  const auto config = load_config(parent, test_home());
+  check::expect(config.has_value(), "a pattern loads: " + (config ? "" : config.error().message));
+  if (!config) return;
+  const ToolSpec* ask = config->find_tool("ask");
+  check::expect(ask != nullptr && ask->agent_argument == "repo", "the argument is named by the pattern");
+  if (ask == nullptr) return;
+  check::expect_eq(ask->agent_choices.size(), std::size_t{2}, "every matching spec is a choice");
+  check::expect(ask->agent_choices.count("a") && ask->agent_choices.at("a")->find_tool("echo") != nullptr &&
+                    ask->agent_choices.count("b") && ask->agent_choices.at("b")->find_tool("other") != nullptr,
+                "each with its own tools");
+
+  const std::string loose = R"({"type":"object","properties":{"repo":{"type":"string"}}})";
+  check::expect(!load_config(write_variant("picking_optional", base_config(picking_tool(directory / "repo-{repo}.json", loose))),
+                             test_home()).has_value(), "an optional argument is rejected");
+  const std::string number = R"({"type":"object","properties":{"repo":{"type":"integer"}},"required":["repo"]})";
+  check::expect(!load_config(write_variant("picking_number", base_config(picking_tool(directory / "repo-{repo}.json", number))),
+                             test_home()).has_value(), "a non-string argument is rejected");
+  const auto none = load_config(write_variant("picking_none", base_config(picking_tool(directory / "team-{repo}.json", schema))),
+                                test_home());
+  check::expect(!none && none.error().message.find("matches no spec") != std::string::npos,
+                "a pattern matching nothing is rejected");
+  check::expect(!load_config(write_variant("picking_dir", base_config(picking_tool(directory / "{repo}" / "spec.json", schema))),
+                             test_home()).has_value(), "a pattern in a directory is rejected");
+
+  std::ofstream(directory / "repo-c.json") << base_config(script_tool("echo", "echo_tool.py"), ",\"mystery\":1");
+  const auto broken = load_config(parent, test_home());
+  check::expect(!broken && broken.error().message.find("mystery") != std::string::npos,
+                "one broken choice stops the parent loading");
+}
+
 void agents_cannot_start_themselves() {
   const auto directory = std::filesystem::temp_directory_path() / "genericharness_tests";
   const auto a = directory / "cycle_a.json";
@@ -853,6 +900,7 @@ int main() {
   a_dollar_budget_needs_prices();
   a_price_converts_tokens_to_dollars();
   a_subagent_spec_loads_with_its_parent();
+  a_call_picks_its_subagent_by_an_argument();
   a_broken_subagent_stops_the_parent_loading();
   agents_cannot_start_themselves();
   an_agent_tool_does_one_thing();

@@ -198,6 +198,13 @@ struct ToolSpec {
   std::string agent;
   std::shared_ptr<Config> agent_config;  // loaded and validated with the parent
 
+  // When the agent's file name holds `{argument}`, the call picks the child by
+  // that argument's value, out of every spec the pattern matched at load. The
+  // choices are fixed before the first token: a value matching none fails the call.
+  std::string agent_argument;
+  std::map<std::string, std::shared_ptr<Config>> agent_choices;
+
+  bool starts_agent() const { return agent_config != nullptr || !agent_choices.empty(); }
   bool has_nothing_to_run() const { return exec.empty() && agent.empty(); }
 };
 
@@ -337,6 +344,10 @@ inline void to_json(nlohmann::json& j, const ToolSpec& tool) {
        {"env", tool.env},             {"max_output_bytes", tool.max_output_bytes},
        {"strict", tool.strict},       {"ends_loop", tool.ends_loop}};
   if (!tool.agent.empty()) j["agent"] = tool.agent;
+  if (!tool.agent_choices.empty()) {
+    j["agent_choices"] = nlohmann::json::array();
+    for (const auto& [value, unused] : tool.agent_choices) j["agent_choices"].push_back(value);
+  }
 }
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_ONLY_SERIALIZE(Budget, tokens, wall_clock_seconds, max_turns,
                                                   usd, sleep_seconds, sleep_call_seconds);
