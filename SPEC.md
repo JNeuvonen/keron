@@ -455,7 +455,7 @@ Every program a tool may run, declared once and referred to by name.
 
 ```json
 "executables": {
-  "python": { "path": "/opt/kirjanpito/venv/bin/python", "check": ["-c", "pass"] },
+  "python": { "path": "/opt/app/venv/bin/python", "check": ["-c", "pass"] },
   "node": "/usr/bin/node"
 }
 ```

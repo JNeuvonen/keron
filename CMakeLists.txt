@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(genericharness LANGUAGES CXX)
+project(keron LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -9,7 +9,7 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 
 add_compile_options(-Wall -Wextra)
 
-# Pinned release fetched at configure time. No package manager, matching ron.
+# Pinned releases fetched at configure time (no external package manager).
 include(FetchContent)
 set(JSON_BuildTests OFF CACHE INTERNAL "")
 FetchContent_Declare(nlohmann_json

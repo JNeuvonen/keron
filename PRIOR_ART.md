@@ -51,7 +51,7 @@ will drift; re-read before treating this as current.
 ## Models are endpoints, not names
 
 The SDK's `model` is a string, because Claude Code talks to one provider.
-Following ronv2's `ModelEntry` instead, a model here carries `base_url`,
+Instead, a model here is an explicit endpoint carrying `base_url`,
 `wire_model_id`, `api_key_env`, `headers` and `params`.
 
 That is what makes "any OpenAI-compatible endpoint" true rather than aspirational:
@@ -60,8 +60,9 @@ the vendor-specific top-level fields — `effort` becomes `params.reasoning_effo
 and `betas` becomes a `headers` entry — so the harness needs no field per
 provider.
 
-ronv2 keeps an inline `api_key` and an `api_key_file`; we take neither. A config
-gets logged, committed and diffed, so it names the variable holding the key.
+Unlike setups that allow inline `api_key` or `api_key_file` fields, we take
+neither. A config gets logged, committed and diffed, so it names the variable
+holding the key.
 
 ## What we left, and why
 
